@@ -1,6 +1,5 @@
 /* ---------- Bass: the bass note as its own part ----------
-   Folded to Less it's the plain bass of before: the chord's lowest note, held, in the instrument's sound.
-   Opened (More), this module plays the bass itself: which note (root, 5th, 3rd, or whatever Inversion picks),
+   This module plays the bass: which note (root, 5th, 3rd, or whatever Inversion picks),
    a pattern on the beat grid (held, every beat, root–5th, octave bounce), its own sound and level.
    The chord voices never play the bass note while the module has it. MIDI keeps using the bass channel */
 const BASS_NOTES={inv:'Follows Inversion',root:'Root',fifth:'5th',third:'3rd'};
@@ -20,7 +19,7 @@ const bassSave=()=>{ try{localStorage.setItem('vh-bassmod',JSON.stringify(bassCf
 const bassCapture=()=>({...bassCfg});
 function bassApply(d){ bassCfg=bassClean(d); bassSave(); bassUI(); bassRestart(); }
 
-// The module has the bass while its panel is open (More); folded, the chord plays it as before
+// The module always has the bass now (its More / Less is gone); kept as a function so older callers still work
 const bassOwn=()=>typeof panelShown==='function'&&panelShown('bass');
 // Which note is in the bass: realize() asks this in place of the inversion's own
 function bassNoteIv(d,c){ if(!bassOwn()||bassCfg.note==='inv')return bassInterval(d,c);

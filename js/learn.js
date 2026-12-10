@@ -1,12 +1,11 @@
-/* ---------- Learning: Simple view, a hands-on walkthrough, and the optional support link ---------- */
+/* ---------- Learning: a hands-on walkthrough, and the optional support link ---------- */
 
 // Where the "chip in" link in About & support goes. Empty = the line stays hidden.
 // A Ko-fi, GitHub Sponsors, PayPal.me or similar page.
 const SUPPORT_URL='https://paypal.me/JonathanEngelhard/5';   // /5 fills in a suggested amount of 5; donors can change it
 
 /* Panels: the controls past the camera and pads, sorted into tabs (layout.js), each folding shut to its name.
-   Some also fold to their main knobs (More / Less). "Voicing" folded that way is Simple view: just the voicings
-   your fingers play, without the finger slots (adv-only). New visitors start with them folded. */
+   Each shows all of itself once open (the old More / Less and Simple view are gone). */
 const PANELS=[   // in the order they appear on the page
   ['presets','Presets','Save and load sounds and hand setups'],
   ['piano','Keyboard','The notes that are sounding, with the chord path'],
@@ -31,8 +30,8 @@ const PANELS=[   // in the order they appear on the page
   ['midi','MIDI out','Play other synths or a DAW, or record a .mid file'],
 ];
 const PANELS_ESSENTIAL=['piano','loop'];
-// Panels with finer knobs fold down to their main ones (More / Less); nothing is hidden any more: each tab's panels fold shut instead.
-// Voicing's "−" is Simple view (just the voicings your fingers play). panels[k] is true when a foldable panel shows everything
+// More / Less is gone: every panel shows all of itself, and each tab's panels fold shut instead.
+// A panel marked data-panel-min would still get one (none are now). panels[k] is true when a panel shows everything
 const PANELS_MIN=[...document.querySelectorAll('[data-panel-min]')].map(el=>el.dataset.panel);
 let panels={};
 { let saved=null; try{saved=JSON.parse(localStorage.getItem('vh-panels')||'null')}catch(e){}
