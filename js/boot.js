@@ -239,25 +239,55 @@ try{ const p=JSON.parse(localStorage.getItem('vh-play')||'null');
     for(const k of ['s7','vl','bass','rh','keepCommon','bassHigh'])if(typeof p[k]==='boolean')st[k]=p[k]; if([0,1,2,3].includes(p.invBase))st.invBase=p.invBase;
     $('keySel').value=st.key; $('opt7').checked=st.s7; $('optVL').checked=st.vl; $('optBass').checked=st.bass; $('optRH').checked=st.rh; $('optKeep').checked=!!st.keepCommon; $('optBassHigh').checked=!!st.bassHigh; $('invSel').value=st.invBase;
     st.upper=[]; preview(); } }catch(e){}
+/* Back up or move everything you've saved: sound presets, hand setups, loops, mod matrix presets and your own
+   instruments, as one file (or text to paste). Loading adds them to what's here; one with the same name is replaced */
+const PIO_KINDS=[
+  {key:'vh-presets',field:'presets',one:'sound preset',clean:d=>{const c=cleanSound(d);return c.key!==undefined?c:null}},
+  {key:'vh-hands',field:'hands',one:'hand setup',clean:d=>{const c=cleanHands(d);return Array.isArray(c.rhMap)?c:null}},
+  {key:'vh-loops',field:'loops',one:'loop',clean:d=>{ if(!d||!Array.isArray(d.events))return null;
+    const c=SHARE.loop.unpack(SHARE.loop.pack('',d)).data; if(!loopBarsOk(c.bars))c.bars=4; if(![0,.25,.5,1].includes(c.snap))c.snap=.25;
+    return {...c,saved:typeof d.saved==='number'?d.saved:Date.now()}; }},
+  {key:'vh-matrices',field:'matrices',one:'mod matrix preset',clean:d=>d&&typeof d==='object'?{...matrixClean(d),saved:typeof d.saved==='number'?d.saved:Date.now()}:null},
+  {key:'vh-instruments',field:'instruments',one:'instrument',clean:(d,id)=>/^u_[\w-]+$/.test(id)?instrClean(d):null},
+];
+const pioCount=(n,one)=>`${n} ${one}${n===1?'':'s'}`;
+function pioAll(){ const out={synthConductorPresets:3}, said=[];
+  for(const K of PIO_KINDS){ const b=loadBank(K.key), n=Object.keys(b).length; out[K.field]=b; if(n)said.push(pioCount(n,K.one)); }
+  return {data:out,said}; }
+function pioLoad(text){
+  let data; try{data=JSON.parse(text)}catch(e){presetMsg('That isn’t a presets file. Save it again with "Save all to a file".');return}
+  if(!data||typeof data!=='object'){presetMsg('Nothing to load in that.');return}
+  if(!data.presets&&!data.hands&&!data.synthConductorPresets&&!data.voicingHandsPresets)data={presets:data};   // a bare list of sound presets
+  const said=[], banks=[];
+  for(const K of PIO_KINDS){ const src=data[K.field]; if(!src||typeof src!=='object')continue;
+    const b=loadBank(K.key); let n=0;
+    for(const [name,d] of Object.entries(src)){ let c=null; try{c=K.clean(d,name)}catch(e){} if(c){b[String(name).slice(0,40)]=c;n++} }
+    if(n){ banks.push([K.key,b]); said.push(pioCount(n,K.one)); } }
+  if(!said.length){presetMsg('No presets found in that.');return}
+  for(const [k,b] of banks)if(!storeBank(k,b)){presetMsg('Couldn’t save here: this browser is blocking storage for the page.');return}
+  for(const [id,c] of Object.entries(loadBank('vh-instruments'))){ const x=instrClean(c); if(x&&/^u_[\w-]+$/.test(id))SOUNDS[id]={...x,mine:true}; }
+  fillSoundSel(); renderPresets(); renderHands(); renderLoops(); renderMatrices();
+  presetMsg(`Loaded ${said.join(', ')}.`);
+}
+$('presetSave').addEventListener('click',()=>{
+  const {data,said}=pioAll(); if(!said.length){presetMsg('There’s nothing saved yet to put in a file.');return}
+  const a=document.createElement('a'), d=new Date(), p=n=>String(n).padStart(2,'0');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:'application/json'}));
+  a.download=`synth-conductor-presets-${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}.json`;
+  document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+  presetMsg(`Saved ${said.join(', ')} to a file.`);
+});
+$('presetLoad').addEventListener('click',()=>$('presetFile').click());
+$('presetFile').addEventListener('change',e=>{ const f=e.target.files[0]; e.target.value=''; if(!f)return;
+  if(f.size>5e6){presetMsg('That file is too big to be a presets file.');return}
+  f.text().then(pioLoad,()=>presetMsg('Couldn’t read that file.')); });
 $('presetExport').addEventListener('click',()=>{
-  const p=loadBank('vh-presets'),h=loadBank('vh-hands'),np=Object.keys(p).length,nh=Object.keys(h).length,ta=$('presetJson');
-  if(!np&&!nh){presetMsg('There are no saved presets or hand setups to copy yet.');return}
-  ta.value=JSON.stringify({voicingHandsPresets:2,presets:p,hands:h});
-  const what=`${np} sound preset${np===1?'':'s'} and ${nh} hand setup${nh===1?'':'s'}`;
+  const {data,said}=pioAll(), ta=$('presetJson'); if(!said.length){presetMsg('There’s nothing saved yet to copy.');return}
+  ta.value=JSON.stringify(data); const what=said.join(', ');
   const fallback=()=>{ta.focus();ta.select();presetMsg(`Selected ${what}. Press Ctrl+C or ⌘C to copy.`)};
   try{navigator.clipboard.writeText(ta.value).then(()=>presetMsg(`Copied ${what}. Paste them anywhere to share or back them up.`),fallback)}catch(e){fallback()}
 });
-$('presetImport').addEventListener('click',()=>{
-  let data;try{data=JSON.parse($('presetJson').value)}catch(e){presetMsg('That text isn’t a presets export. Copy it again with "Copy all presets & hand setups".');return}
-  const sp=data&&data.presets&&typeof data.presets==='object'?data.presets:(data&&!data.hands?data:{});
-  const hs=data&&data.hands&&typeof data.hands==='object'?data.hands:{};
-  const sn=Object.keys(sp||{}).filter(k=>sp[k]&&typeof sp[k]==='object'&&sp[k].key!==undefined);
-  const hn=Object.keys(hs).filter(k=>hs[k]&&typeof hs[k]==='object'&&Array.isArray(hs[k].rhMap));
-  if(!sn.length&&!hn.length){presetMsg('No presets or hand setups found in that text.');return}
-  const p=loadBank('vh-presets');sn.forEach(k=>p[k]=sp[k]);const h=loadBank('vh-hands');hn.forEach(k=>h[k]=hs[k]);
-  if(!storeBank('vh-presets',p)||!storeBank('vh-hands',h)){presetMsg('Couldn’t save here: this browser is blocking storage for the page.');return}
-  renderPresets();renderHands();presetMsg(`Imported ${sn.length} sound preset${sn.length===1?'':'s'} and ${hn.length} hand setup${hn.length===1?'':'s'}.`);
-});
+$('presetImport').addEventListener('click',()=>pioLoad($('presetJson').value));
 
 // Diagnostics controls
 {const at=audio.arpTick.bind(audio); audio.arpTick=()=>timed('arpeggiator',at);}

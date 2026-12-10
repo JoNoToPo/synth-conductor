@@ -1,8 +1,8 @@
 /* ---------- Percussion: a rhythmic drone locked to the tempo ----------
-   A shaker, rattle or click playing a steady pattern under everything, or played by the Level dial.
+   A shaker, rattle, click or kick drum playing a steady pattern under everything, or played by the Level dial.
    Off until you turn it on; a hidden panel is silent */
 const PERC_PATTERNS={q:{step:1,label:'1/4 notes'},e:{step:.5,label:'1/8 notes'},s:{step:.25,label:'1/16 notes'},off:{step:1,off:.5,label:'Off-beats'},t:{step:1/3,label:'Triplets'},dial:{label:'Played by the dial'}};
-const PERC_SOUNDS=['shaker','rattle','click'];   // the hurdy-gurdy buzz lives in the Drone now
+const PERC_SOUNDS=['shaker','rattle','click','kick'];   // the hurdy-gurdy buzz lives in the Drone now
 const PERC_DEFAULT=()=>({on:false,sound:'shaker',pattern:'e',when:'always'});
 let perc=PERC_DEFAULT();
 function percClean(d){ const x=PERC_DEFAULT(); if(!d||typeof d!=='object')return x;
@@ -26,6 +26,11 @@ function percHit(t,acc,vel){
     g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(.22*lvl,t+.02); g.gain.setTargetAtTime(0,t+.025,.03); stop([s],.2);
   } else if(perc.sound==='rattle'){ const s=noise(), bp=c.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=900; bp.Q.value=2.5; s.connect(bp); bp.connect(g);
     g.gain.setValueAtTime(0,t); for(let k=0;k<3;k++){ const tk=t+k*.022; g.gain.linearRampToValueAtTime(.5*lvl*(1-k*.25),tk+.003); g.gain.setTargetAtTime(0,tk+.004,.008); } stop([s],.25);
+  } else if(perc.sound==='kick'){   // a sine that drops from a punch to a low thump, with a soft beater click on top
+    const o=c.createOscillator(); o.type='sine'; o.frequency.setValueAtTime(150,t); o.frequency.exponentialRampToValueAtTime(52,t+.09); o.connect(g);
+    g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(.9*lvl,t+.004); g.gain.setTargetAtTime(0,t+.03,.09);
+    const s=noise(), lp=c.createBiquadFilter(), cg=c.createGain(); lp.type='lowpass'; lp.frequency.value=3000; s.connect(lp); lp.connect(cg); cg.connect(g);
+    cg.gain.setValueAtTime(.25,t); cg.gain.setTargetAtTime(0,t+.002,.004); stop([o,s],.6);
   } else { const o=c.createOscillator(); o.type='sine'; o.frequency.value=acc>.95?1800:1400; o.connect(g); env(.35,.012); stop([o],.08); }
 }
 // Look-ahead scheduler on the beat grid, the same one the click and arpeggio use

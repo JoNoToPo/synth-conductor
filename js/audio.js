@@ -22,6 +22,9 @@ const SOUNDS={
   kalimba:{label:'Kalimba',osc:[['sine',0,1,.8,1.1],['sine',0,5.4,.14,.06],['triangle',0,2,.09,.2]],a:.002,d:1.3,s:0,r:.4,cut:6000,strike:true},
   musicbox:{label:'Music box',osc:[['sine',0,2,.6,1.6],['sine',0,4,.22,.6],['sine',0,8.4,.1,.2],['sine',0,13.6,.04,.08]],a:.001,d:2,s:0,r:.6,cut:9000,strike:true},
   reed:{label:'Reed (bagpipe)',osc:[['sawtooth',0,1,.45],['square',7,1,.2],['sawtooth',-6,2,.12]],a:.04,d:.3,s:.9,r:.2,cut:1700},   // the drone's reed, to play chords with
+  // Hurdy-gurdy: a rosined wheel bowing the strings, bright and nasal, steady while held. The buzzing bridge (the chien)
+  // rattles over each note, the same rasp as the Drone's Buzz dial
+  hurdy:{label:'Hurdy-gurdy',osc:[['sawtooth',0,1,.42],['sawtooth',5,1,.22],['square',-4,2,.07],['sawtooth',0,3,.05]],a:.06,d:.25,s:.9,r:.15,cut:2600,buzz:.5},
   harp:{label:'Harp',osc:[['triangle',0,1,.75,1.2],['sawtooth',0,1,.18,.25],['sine',0,2,.16,.6]],a:.002,d:1.8,s:0,r:.5,cut:4500,strike:true},
 };
 // Instruments you build in the Mod matrix panel: the same shape as above, kept in this browser under ids starting u_
@@ -32,7 +35,7 @@ function instrClean(c){ if(!c||typeof c!=='object'||!Array.isArray(c.osc))return
     .map(o=>{const x=[o[0],n(o[1],-100,100,0),n(o[2],INSTR_RATIO[0],INSTR_RATIO[1],1),n(o[3],0,1,.5)]; const f=n(o[4],0,5,0); if(f>=.02)x.push(f); return x});
   if(!osc.length)return null;
   return {label:String(c.label||'My instrument').slice(0,30).trim()||'My instrument',osc,a:n(c.a,.001,3,.02),d:n(c.d,.02,4,.5),s:n(c.s,0,1,.7),
-    r:n(c.r,.02,5,.4),cut:n(c.cut,250,12000,3000),strike:!!c.strike,...(n(c.thump,0,1,0)>0?{thump:n(c.thump,0,1,0)}:{})}; }
+    r:n(c.r,.02,5,.4),cut:n(c.cut,250,12000,3000),strike:!!c.strike,...(n(c.thump,0,1,0)>0?{thump:n(c.thump,0,1,0)}:{}),...(n(c.buzz,0,1,0)>0?{buzz:n(c.buzz,0,1,0)}:{})}; }
 const loadInstruments=()=>{try{return JSON.parse(localStorage.getItem('vh-instruments')||'{}')||{}}catch(e){return {}}};
 for(const [id,c] of Object.entries(loadInstruments())){ const x=instrClean(c); if(x&&/^u_[\w-]+$/.test(id))SOUNDS[id]={...x,mine:true}; }
 function rememberSound(){ try{localStorage.setItem('vh-sound',SOUNDS[st.sound]?.draft?SOUNDS[st.sound].from||'pad':st.sound)}catch(e){} }
@@ -207,6 +210,7 @@ const audio={
         if(--live<=0){try{g.disconnect()}catch(e){}}};
       return o});
     if(p.thump)this.thump(m,t,g,p.thump);
+    if(p.buzz)oscs.push(...this.buzz(f,t,g,p.buzz));   // its oscillators stop with the note's
     return {g,oscs,p};
   },
   // Hammer: the felt striking the string, a soft unpitched burst a few milliseconds long, brighter and louder in the
@@ -230,6 +234,21 @@ const audio={
     s2.connect(lp); lp.connect(tg); tg.connect(g); s2.start(t); s2.stop(t+.12);
     s.onended=()=>{ try{s.disconnect();bp.disconnect();ng.disconnect()}catch(e){} };
     s2.onended=()=>{ try{s2.disconnect();lp.disconnect();tg.disconnect()}catch(e){} };
+  },
+  // Buzzing bridge: a clipped sawtooth an octave up, band-passed to a rasp and chopped by a fast square wave,
+  // like the hurdy-gurdy's chien rattling against the string. Goes through the note's gain, so the envelope shapes it
+  buzz(f,t,g,amt){
+    const c=this.ctx;
+    if(!this.buzzCurve){ const cv=new Float32Array(256); for(let i=0;i<256;i++)cv[i]=Math.tanh(3*(i/127.5-1)); this.buzzCurve=cv; }
+    const o=c.createOscillator(), sh=c.createWaveShaper(), bp=c.createBiquadFilter(), am=c.createGain(), lfo=c.createOscillator(), lg=c.createGain(), bg=c.createGain();
+    o.type='sawtooth'; o.frequency.value=f*2; this.bend.connect(o.detune); o._base=lfo._base=0; o._i=lfo._i=0;   // the Detune dial treats them as plain oscillators
+    sh.curve=this.buzzCurve; bp.type='bandpass'; bp.frequency.value=Math.min(3000,Math.max(900,f*4)); bp.Q.value=2;
+    lfo.type='square'; lfo.frequency.value=22+Math.random()*4; lg.gain.value=.5; am.gain.value=.5; bg.gain.value=amt*.12;
+    o.connect(sh); sh.connect(bp); bp.connect(am); am.connect(bg); bg.connect(g); lfo.connect(lg); lg.connect(am.gain);
+    o.start(t); lfo.start(t);
+    o.onended=()=>{ try{this.bend.disconnect(o.detune)}catch(e){} try{o.disconnect();sh.disconnect();bp.disconnect();am.disconnect();bg.disconnect()}catch(e){} };
+    lfo.onended=()=>{ try{lfo.disconnect();lg.disconnect()}catch(e){} };
+    return [o,lfo];
   },
   noteOn(m,delay=0){
     const t=this.ctx.currentTime+delay; this.restrike(m,t); const {g,oscs}=this.build(m,t),e=env(),vel=midiOut.velocity();

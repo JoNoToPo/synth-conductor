@@ -558,6 +558,7 @@
           <option value="shaker">Shaker</option>
           <option value="rattle">Rattle</option>
           <option value="click">Click</option>
+          <option value="kick">Kick</option>
         </select></label>
         <label for="percPattern">Pattern<select id="percPattern">
           <option value="q">1/4 notes</option>
@@ -663,10 +664,15 @@
       <input type="text" id="handName" placeholder="Name this hand setup" maxlength="40" autocomplete="off">
       <button class="btn primary" type="submit">Save</button>
     </form>
-    <div class="progfoot"><p class="hint" id="presetMsg">Sound presets and hand setups save separately, so you can mix any sound with any way of playing. Both are kept in this browser.</p><details class="pio">
-            <summary>Share or back up presets and hand setups</summary>
+    <div class="progfoot"><p class="hint" id="presetMsg">Sound presets and hand setups save separately, so you can mix any sound with any way of playing. Both are kept in this browser.</p>
+          <div class="row piofile">
+            <button class="btn" id="presetSave" type="button" title="Sound presets, hand setups, loops, mod matrix presets and your own instruments, in one file">Save all to a file</button>
+            <button class="btn" id="presetLoad" type="button" title="Adds what's in the file to your presets; one with the same name is replaced">Load from a file</button>
+            <input type="file" id="presetFile" accept=".json,application/json,text/plain" hidden>
+          </div><details class="pio">
+            <summary>Or copy and paste them as text</summary>
             <div class="piobody">
-              <button class="btn" id="presetExport" type="button">Copy all presets &amp; hand setups</button>
+              <button class="btn" id="presetExport" type="button">Copy all presets</button>
               <label class="sr" for="presetJson">Presets as text</label>
               <textarea id="presetJson" rows="4" spellcheck="false" placeholder="Paste presets here, then press Import"></textarea>
               <button class="btn" id="presetImport" type="button">Import pasted presets</button>

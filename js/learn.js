@@ -25,7 +25,7 @@ const PANELS=[   // in the order they appear on the page
   ['tempo','Tempo & pump','BPM, tap, sync, click and pump'],
   ['arp','Arp & strum','Play chords as arpeggios, or strum them'],
   ['delay','Delay','Echoes in time with the tempo'],
-  ['perc','Percussion','A shaker, rattle or click on the beat, or played by its dial'],
+  ['perc','Percussion','A shaker, rattle, click or kick on the beat, or played by its dial'],
   ['instrument','Instrument','Build your own: oscillators, envelope, struck or held'],
   ['matrix','Mod matrix','Let LFOs, a chord envelope or your hands move any knob'],
   ['midi','MIDI out','Play other synths or a DAW, or record a .mid file'],
