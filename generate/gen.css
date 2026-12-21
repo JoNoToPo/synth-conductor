@@ -1,0 +1,53 @@
+/* Same walnut-and-brass palette as Synth Conductor 1.0, kept separate so 1.0's stylesheet stays untouched */
+:root{
+  --bg:#16110e;--surface:#211915;--surface-2:#2b211b;--line:#3d3027;
+  --ivory:#f2e9da;--muted:#a99a8b;--brass:#d6ab52;--patina:#83b9a9;--patina-ink:#0f2621;--drone:#b59ad7;
+  --font-display:"Instrument Serif",Georgia,serif;
+  --font-body:"Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --font-mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ivory)}
+body{font-family:var(--font-body);font-size:15px;line-height:1.5}
+.app{max-width:1400px;margin:0 auto;padding:20px 16px 40px;display:flex;flex-direction:column;gap:18px}
+h1{font-family:var(--font-display);font-weight:400;font-size:2.1rem;margin:0;line-height:1}
+h1 em{color:var(--brass)}
+h2{font-size:.8rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 6px}
+.sub{color:var(--muted);margin:6px 0 0;max-width:70ch}
+.btn{border:1px solid var(--line);background:var(--surface);color:inherit;font:inherit;border-radius:999px;padding:8px 14px;cursor:pointer;font-size:.88rem}
+.btn:hover{border-color:var(--muted)}
+.btn[disabled]{opacity:.55;cursor:default}
+.drop{display:flex;flex-direction:column;align-items:center;gap:4px;padding:48px 16px;border:1.5px dashed var(--line);border-radius:14px;background:var(--surface);cursor:pointer;text-align:center}
+.drop span{color:var(--muted);font-size:.88rem}
+.drop.compact{padding:10px 16px;flex-direction:row;justify-content:center;gap:10px}
+.drop.compact span,.drop.compact .or{display:none}
+.drop .or{font-style:normal}
+.drop.over{border-color:var(--brass)}
+.stage{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px}
+@media (max-width:860px){.stage{grid-template-columns:1fr}}
+.player{position:relative;background:#000;border-radius:12px;overflow:hidden}
+.player video{display:block;width:100%;max-height:60vh;background:#000}
+.status{position:absolute;left:12px;bottom:56px;background:rgba(22,17,14,.85);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:.85rem}
+.status:empty{display:none}
+.segs{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;max-height:60vh;overflow:auto}
+.hint{color:var(--muted);font-size:.82rem;margin:0}
+.segs ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.segs li{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;padding:6px 8px;border-radius:8px;background:var(--surface-2);cursor:pointer;font-size:.85rem}
+.segs li.now{outline:1px solid var(--brass)}
+.segs li .t{font-family:var(--font-mono);color:var(--muted);font-size:.78rem}
+.segs li .why{color:var(--muted);font-size:.75rem}
+.segs select{background:var(--surface);color:inherit;border:1px solid var(--line);border-radius:6px;font:inherit;font-size:.8rem;padding:2px 4px}
+.timeline{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px}
+.timeline canvas{display:block;width:100%;height:360px;cursor:pointer}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:.82rem;color:var(--muted);margin-bottom:8px;align-items:center}
+.legend .sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.sw.acting{background:var(--patina)}.sw.singing{background:var(--brass)}.sw.dancing{background:var(--drone)}
+.gatehelp{margin-left:auto}
+
+.btn.primary{background:var(--patina);border-color:var(--patina);color:var(--patina-ink);font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:.85rem}
+.row select,.segs li select{background:var(--surface);color:inherit;border:1px solid var(--line);border-radius:6px;font:inherit;font-size:.82rem;padding:3px 6px}
+.lvl{display:flex;align-items:center;gap:6px;color:var(--muted)}
+.segs li{grid-template-columns:auto 1fr auto}
+.segs li .sel{display:flex;flex-direction:column;gap:4px}

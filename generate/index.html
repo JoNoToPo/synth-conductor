@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scorer (working title) · prototype</title>
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Instrument+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="gen.css">
+</head>
+<body>
+<main class="app">
+  <header>
+    <h1>Scorer <em>prototype</em></h1>
+    <p class="sub">Load a performance, say how each part should feel, and it writes music timed to it.
+      Everything runs in this browser; the video never leaves your computer.</p>
+  </header>
+
+  <section class="load" id="load">
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept="video/*" hidden>
+      <strong>Drop a clip here</strong> <em class="or">or click to choose one</em>
+      <span>Best with one person, no music behind them, up to about 2 minutes</span>
+    </label>
+  </section>
+
+  <section class="stage" id="stage" hidden>
+    <div class="player">
+      <video id="video" playsinline controls></video>
+      <div class="status" id="status" aria-live="polite"></div>
+    </div>
+    <aside class="segs">
+      <h2>Score</h2>
+      <label class="row">Mood for the whole clip
+        <select id="clipMood"><option value="sombre">Sombre</option><option value="neutral" selected>Neutral</option><option value="hopeful">Hopeful</option></select>
+      </label>
+      <div class="row">
+        <button class="btn primary" id="scoreBtn" disabled>Score it</button>
+        <label class="lvl">Music <input type="range" id="musicLvl" min="0" max="1.5" step="0.05" value="1"></label>
+      </div>
+      <label class="row">Key
+        <select id="keyPick"><option value="auto" selected>Auto (from the singing)</option></select>
+      </label>
+      <label class="row"><input type="checkbox" id="tuneVoice" checked> Tune the music to the performer's voice</label>
+      <p class="hint" id="keyInfo"></p>
+      <h2>Sections</h2>
+      <p class="hint">Each stretch where the performer is above the gate: what it heard (change it if it's wrong) and how it should feel.</p>
+      <ol id="segList"></ol>
+      <div class="row">
+        <button class="btn" id="wavBtn" disabled>Save the music (WAV)</button>
+        <button class="btn" id="exportBtn" disabled>Save the analysis (JSON)</button>
+      </div>
+    </aside>
+  </section>
+
+  <section class="timeline" id="tlWrap" hidden>
+    <div class="legend">
+      <span><i class="sw acting"></i>Acting</span>
+      <span><i class="sw singing"></i>Singing</span>
+      <span><i class="sw dancing"></i>Dancing</span>
+      <span class="gatehelp">Drag the dashed <b>gate</b> line on the waveform: sound under it counts as room noise.</span>
+    </div>
+    <canvas id="tl"></canvas>
+  </section>
+</main>
+<script src="analyse.js"></script>
+<script src="compose.js"></script>
+<script src="timeline.js"></script>
+</body>
+</html>
