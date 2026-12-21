@@ -212,7 +212,7 @@ $('scoreBtn').addEventListener('click',async()=>{
     const k=state.plan.key;
     const [c0,c1]=state.plan.tuneRange, cs=c=>`${Math.abs(c)} cents ${c<0?'flat':'sharp'}`;
     const tuneTxt=!state.tuneToVoice?' Tuned to standard pitch.':c0===c1?(c0?` Tuned to the voice: ${cs(c0)}.`:''):` Tuned to the voice, phrase by phrase: from ${cs(c0)} to ${cs(c1)}.`;
-    $('keyInfo').textContent=`Key: ${state.plan.keyName}${k.conf<.5?' (a loose fit; the singing wanders between keys)':''}.${tuneTxt} ${state.plan.wins.length} chords`+
+    $('keyInfo').textContent=`Key: ${state.plan.keyName}${k.conf<.8?` (${Math.round(k.conf*100)}% of the held notes are in it; the singing wanders)`:''}.${tuneTxt} ${state.plan.wins.length} chords`+
       (state.plan.climax?`, building to ${fmt(state.plan.climax.t0)} ▲.`:'.')+' Press play on the video.';
     $('wavBtn').disabled=false;draw();
     if(!video.paused)startMusic();

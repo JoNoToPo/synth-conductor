@@ -160,7 +160,7 @@ function describe(sec,frames,visual,gate){
   const faces=vs.filter(v=>v.face).map(v=>v.face);
   const mood=faces.length?avg(...faces.map(f=>f.valence)):0, intensity=faces.length?avg(...faces.map(f=>f.intensity)):0;
   if(sec.quiet){
-    if(move<0.35)return null;
+    if(move<0.5)return null;   // a performer shifting about in a pause isn't dancing
     return {t0,t1,auto:'dancing',mode:null,move,mood,intensity,sing:0,voiced:0,why:'no voice, lots of movement'};
   }
   const fr=frames.slice(sec.a,sec.b+1), above=fr.filter(f=>f.db>gate);

@@ -66,9 +66,14 @@ function findKey(frames,sections){
     for(const nt of notesOf(frames,s.t0,s.t1))h[pcOf(nt.st,s.cents||0)]+=nt.dur}
   const total=h.reduce((a,b)=>a+b,0);
   if(!total)return {tonic:0,conf:0};
-  let best=0,bestR=-2;
-  for(let k=0;k<12;k++){const r=corr(h,MAJ_PROFILE.map((_,i)=>MAJ_PROFILE[(i-k+12)%12]));if(r>bestR){bestR=r;best=k}}
-  return {tonic:best,conf:bestR,hist:h};
+  // Mostly: which scale holds the most of the held notes. The classic key profile only breaks near-ties, since on
+  // its own it picked G♭ major for a take that leaned hard on E natural
+  let best=0,bestR=-2,bestCov=0;
+  for(let k=0;k<12;k++){
+    const cov=[0,2,4,5,7,9,11].reduce((a,s)=>a+h[(k+s)%12],0)/total;
+    const r=corr(h,MAJ_PROFILE.map((_,i)=>MAJ_PROFILE[(i-k+12)%12]));
+    const sc=cov+.15*r;if(sc>bestR){bestR=sc;best=k;bestCov=cov}}
+  return {tonic:best,conf:bestCov,hist:h};
 }
 function corr(a,b){const ma=avg(...a),mb=avg(...b);let n=0,da=0,db=0;for(let i=0;i<a.length;i++){n+=(a[i]-ma)*(b[i]-mb);da+=(a[i]-ma)**2;db+=(b[i]-mb)**2}return n/Math.sqrt(da*db||1)}
 const chordPcs=(tonic,deg)=>{const [r,q]=DEG[deg];const root=(tonic+r)%12;return [root,(root+(q==='maj'?4:3))%12,(root+7)%12]};
@@ -95,7 +100,8 @@ function windowsFor(sec,frames,state){
       // kept within half a semitone of the phrase's tuning, so a note sitting right between two keys doesn't flip
       // the whole chord a semitone (+48 and -52 cents are the same place, read from opposite sides)
       const raw=Math.round(Math.atan2(y,x)/(2*Math.PI)*100), base=sec.cents||0;
-      w.cents=base+((raw-base+150)%100+100)%100-50;
+      // and only nudged (up to 20 cents): retuning the whole band further than that between chords sounds seasick
+      w.cents=base+Math.max(-20,Math.min(20,((raw-base+150)%100+100)%100-50));
       for(let i=0;i<12;i++)w.pcs[i]=0;for(const nt of nts)w.pcs[pcOf(nt.st,w.cents)]+=nt.dur*(nt.dur>.3?2:1)}
     // Half-spoken lines (little held pitch among lots of voice) get open fifths: no third to clash with a spoken pitch
     const voicedT=frames.filter(f=>f.t>=w.t0&&f.t<w.t1&&isVoiced(f)).length*HOP;
@@ -143,7 +149,7 @@ function composePlan(state){
   // Each chord sounds until the next one starts: through the pauses, so the music breathes while the performer does
   for(let i=0;i<wins.length;i++){const w=wins[i];w.start=i===0?Math.max(0,w.t0-.8):w.t0-.12;w.end=i<wins.length-1?wins[i+1].t0:state.duration}
   // Look-ahead: the biggest sung moment (high and loud), and a swell that arrives on it
-  const sung=wins.filter(w=>w.mode==='singing'&&w.top>-99);
+  const sung=wins.filter((w,i)=>i>=2&&w.mode==='singing'&&!w.spoken&&w.top>-99);   // a swell needs room to build
   const climax=sung.length>1?sung.reduce((a,b)=>b.top>a.top?b:a):null;
   // Voice range, so the music keeps out of its way
   const v=frames.filter(isVoiced).map(f=>f.st).sort((a,b)=>a-b);
