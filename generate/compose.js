@@ -143,6 +143,8 @@ function composePlan(state){
     if(!tuneOn||!sure.length){s.cents=0;continue}
     if(!(s.tuneConf>=.25&&(s.mode||s.auto)==='singing'))s.cents=sure.slice().sort((p,q)=>Math.abs(p.t0-s.t0)-Math.abs(q.t0-s.t0))[0].cents}
   const key=findKey(frames,secs);
+  // a key you know (from the sheet music, say) beats a guess; minor keys are stored as their relative major
+  if(state.keyPick&&state.keyPick!=='auto'){const [pc,q]=state.keyPick.split(':');key.tonic=q==='min'?(+pc+3)%12:+pc;key.conf=1;key.picked=true}
   const wins=secs.flatMap(s=>windowsFor(s,frames,state));
   const degs=chooseChords(wins,key.tonic);
   wins.forEach((w,i)=>{w.deg=degs[i];w.name=chordName(key.tonic,w.deg)});
