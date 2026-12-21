@@ -1,7 +1,7 @@
 /* ---------- Timeline: load a clip, run the analysis, and draw what it found ----------
    Lanes from the top: sections (by mode), voice loudness with the draggable gate, pitch, face mood, movement. */
 const $=id=>document.getElementById(id);
-const state={file:null,audio:null,frames:null,visual:null,gate:-40,sections:[],duration:0};
+const state={file:null,audio:null,frames:null,visual:null,gate:-40,sections:[],duration:0,plan:null,music:null,clipMood:'neutral'};
 const MODE_COL={acting:'#83b9a9',singing:'#d6ab52',dancing:'#b59ad7'};
 const MODE_NAME={acting:'Acting',singing:'Singing',dancing:'Dancing',ignore:'Ignore'};
 const video=$('video'), cv=$('tl'), g=cv.getContext('2d');
@@ -18,7 +18,7 @@ drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('over'
 
 async function load(file){
   state.file=file;
-  $('stage').hidden=false;drop.classList.add('compact');drop.querySelector('strong').textContent='Choose another clip';$('tlWrap').hidden=false;$('exportBtn').disabled=true;$('segList').innerHTML='';
+  $('stage').hidden=false;drop.classList.add('compact');drop.querySelector('strong').textContent='Choose another clip';$('tlWrap').hidden=false;$('exportBtn').disabled=true;$('scoreBtn').disabled=true;$('wavBtn').disabled=true;$('segList').innerHTML='';clearMusic();
   video.src=URL.createObjectURL(file);
   await new Promise((res,rej)=>{video.onloadedmetadata=res;video.onerror=()=>rej(new Error('video'))}).catch(()=>null);
   if(!video.duration){setStatus('This browser can’t open that video. Try Chrome or Edge, or an .mp4 or .webm file.');return}
@@ -41,7 +41,7 @@ async function load(file){
   else if(state.visual.faceSeen<.5)notes.push(`a face was found in only ${Math.round(state.visual.faceSeen*100)}% of the clip`);
   setStatus(notes.length?'Done, but '+notes.join('; ')+'.':'');
   resection();
-  $('exportBtn').disabled=false;
+  $('exportBtn').disabled=false;$('scoreBtn').disabled=false;
 }
 
 /* ---- Sections ---- */
@@ -49,7 +49,8 @@ function resection(){
   const old=state.sections;
   state.sections=state.frames&&state.frames.length?findSections(state.frames,state.visual,state.gate):[];
   // keep a manual choice when its section survives a gate change
-  for(const s of state.sections){const o=old.find(o=>o.mode&&Math.abs(o.t0-s.t0)<.3&&Math.abs(o.t1-s.t1)<.6);if(o)s.mode=o.mode}
+  for(const s of state.sections){const o=old.find(o=>Math.abs(o.t0-s.t0)<.3&&Math.abs(o.t1-s.t1)<.6);s.mode=o?o.mode:null;s.mood=o?o.mood:state.clipMood}
+  if(state.plan)clearMusic('The sections changed. Score it again to hear them.');
   renderList();draw();
 }
 const modeOf=s=>s.mode||s.auto;
@@ -62,12 +63,17 @@ function renderList(){
       const o=document.createElement('option');o.value=m;o.textContent=m==='auto'?`Auto: ${MODE_NAME[s.auto]}`:MODE_NAME[m];
       if((s.mode||'auto')===m)o.selected=true;sel.appendChild(o)}
     sel.addEventListener('click',e=>e.stopPropagation());
-    sel.addEventListener('change',()=>{s.mode=sel.value==='auto'?null:sel.value;draw()});
+    sel.addEventListener('change',()=>{s.mode=sel.value==='auto'?null:sel.value;draw();stale()});
+    const mood=document.createElement('select');
+    for(const [k,m] of Object.entries(MOODS)){const o=document.createElement('option');o.value=k;o.textContent=m.label;if((s.mood||'neutral')===k)o.selected=true;mood.appendChild(o)}
+    mood.addEventListener('click',e=>e.stopPropagation());
+    mood.addEventListener('change',()=>{s.mood=mood.value;stale()});
+    const sels=document.createElement('div');sels.className='sel';sels.append(sel,mood);
     const sw=document.createElement('i');sw.className='sw '+modeOf(s);sw.style.cssText='display:inline-block;width:10px;height:10px;border-radius:3px';
     const mid=document.createElement('div');
     mid.innerHTML=`<div class="t">${fmt(s.t0)} – ${fmt(s.t1)}</div><div class="why"></div>`;
-    mid.querySelector('.why').textContent=`${s.why}; mood ${s.mood>.15?'bright':s.mood<-.15?'dark':'neutral'}`;
-    li.append(sw,mid,sel);
+    mid.querySelector('.why').textContent=s.why;
+    li.append(sw,mid,sels);
     li.addEventListener('click',()=>{video.currentTime=s.t0});
     ol.appendChild(li);
   });
@@ -77,7 +83,7 @@ function renderList(){
 /* ---- Drawing ---- */
 const L={pad:44,top:6};
 function lanes(h){
-  const rows=[['sections',.1],['voice',.26],['pitch',.24],['mood',.22],['movement',.18]];
+  const rows=[['sections',.09],['music',.11],['voice',.24],['pitch',.22],['mood',.18],['movement',.16]];
   let y=L.top;const out={};const avail=h-L.top-18;
   for(const [k,f] of rows){out[k]={y,h:avail*f-6};y+=avail*f}
   return out;
@@ -92,7 +98,7 @@ function draw(){
   g.font='11px "Instrument Sans",system-ui,sans-serif';g.textBaseline='middle';
   for(const [k,r] of Object.entries(ln)){
     g.fillStyle='#2b211b';g.fillRect(L.pad,r.y,w-L.pad-8,r.h);
-    g.fillStyle='#a99a8b';g.fillText({sections:'Mode',voice:'Voice',pitch:'Pitch',mood:'Mood',movement:'Move'}[k],4,r.y+r.h/2);
+    g.fillStyle='#a99a8b';g.fillText({sections:'Mode',music:'Music',voice:'Voice',pitch:'Pitch',mood:'Face',movement:'Move'}[k],4,r.y+r.h/2);
   }
   // seconds along the bottom
   g.fillStyle='#a99a8b';g.textBaseline='top';
@@ -105,6 +111,14 @@ function draw(){
   for(const s of state.sections){const m=modeOf(s);if(m==='ignore')continue;
     g.fillStyle=MODE_COL[m];g.globalAlpha=.85;g.fillRect(X(s.t0),rs.y,Math.max(2,X(s.t1)-X(s.t0)),rs.h);g.globalAlpha=1;
     if(X(s.t1)-X(s.t0)>50){g.fillStyle='#16110e';g.fillText(MODE_NAME[m],X(s.t0)+5,rs.y+rs.h/2)}}
+
+  // music: the chords it chose, coloured by mood
+  const rmu=ln.music, MOOD_COL={sombre:'#5d6f8a',neutral:'#6e6258',hopeful:'#c9a45c'};
+  if(state.plan)for(const wd of state.plan.wins){
+    const x0=X(wd.start),x1=X(wd.end);g.fillStyle=MOOD_COL[wd.mood];g.globalAlpha=state.plan.climax===wd?1:.75;
+    g.fillRect(x0+1,rmu.y,Math.max(2,x1-x0-2),rmu.h);g.globalAlpha=1;
+    if(x1-x0>22){g.fillStyle='#16110e';g.fillText(wd.name+(state.plan.climax===wd?' ▲':''),x0+5,rmu.y+rmu.h/2)}}
+  else{g.fillStyle='#5a4a3e';g.fillText(state.sections.length?'Press Score it':'',L.pad+8,rmu.y+rmu.h/2)}
 
   const fr=state.frames||[];
   // voice loudness + gate
@@ -181,3 +195,40 @@ $('exportBtn').addEventListener('click',()=>{
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
   a.download=(state.file?state.file.name.replace(/\.[^.]+$/,''):'clip')+'-analysis.json';a.click();
 });
+
+/* ---- Scoring and playback ---- */
+const mctx={ctx:null,src:null,gain:null};
+function clearMusic(msg){stopMusic();state.plan=null;state.music=null;$('wavBtn').disabled=true;$('keyInfo').textContent=msg||'';draw()}
+function stale(){if(state.plan)$('keyInfo').textContent='Changed since the last score. Press Score it to hear it.'}
+$('clipMood').addEventListener('change',e=>{state.clipMood=e.target.value;for(const s of state.sections)s.mood=state.clipMood;renderList();stale()});
+$('scoreBtn').addEventListener('click',async()=>{
+  const btn=$('scoreBtn');btn.disabled=true;btn.textContent='Writing…';
+  try{
+    stopMusic();
+    state.plan=composePlan(state);
+    if(!state.plan){$('keyInfo').textContent='Nothing to score: no sections above the gate.';return}
+    state.music=await renderPlan(state.plan,state);
+    const k=state.plan.key;
+    $('keyInfo').textContent=`Key: ${state.plan.keyName}${k.conf<.5?' (a loose fit; the singing wanders between keys)':''}. ${state.plan.wins.length} chords`+
+      (state.plan.climax?`, building to ${fmt(state.plan.climax.t0)} ▲.`:'.')+' Press play on the video.';
+    $('wavBtn').disabled=false;draw();
+    if(!video.paused)startMusic();
+  }finally{btn.disabled=false;btn.textContent='Score it again'}
+});
+function startMusic(){
+  if(!state.music)return;
+  if(!mctx.ctx){mctx.ctx=new AudioContext();mctx.gain=mctx.ctx.createGain();mctx.gain.connect(mctx.ctx.destination)}
+  mctx.ctx.resume();stopMusic();
+  mctx.gain.gain.value=+$('musicLvl').value;
+  const s=mctx.src=mctx.ctx.createBufferSource();s.buffer=state.music;s.connect(mctx.gain);
+  s.start(0,Math.min(video.currentTime,state.music.duration-.01));
+}
+function stopMusic(){if(mctx.src){try{mctx.src.stop()}catch(e){}mctx.src=null}}
+video.addEventListener('play',startMusic);
+video.addEventListener('pause',stopMusic);
+video.addEventListener('seeking',()=>{stopMusic()});
+video.addEventListener('seeked',()=>{if(!video.paused)startMusic()});
+video.addEventListener('ratechange',()=>{if(mctx.src)mctx.src.playbackRate.value=video.playbackRate});
+$('musicLvl').addEventListener('input',e=>{if(mctx.gain)mctx.gain.gain.value=+e.target.value});
+$('wavBtn').addEventListener('click',()=>{if(!state.music)return;const a=document.createElement('a');a.href=URL.createObjectURL(toWav(state.music));
+  a.download=(state.file?state.file.name.replace(/\.[^.]+$/,''):'clip')+'-score.wav';a.click()});
