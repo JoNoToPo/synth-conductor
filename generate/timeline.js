@@ -116,13 +116,13 @@ function draw(){
   g.fillStyle='#d6ab52';g.fillText(`gate ${Math.round(state.gate)} dB`,w-90,gy-8);
 
   // pitch, as notes: dots between the clip's lowest and highest sung notes
-  const rp=ln.pitch, sts=fr.filter(f=>f.st!=null&&f.db>state.gate&&f.clarity>.75).map(f=>f.st);
+  const rp=ln.pitch, sts=fr.filter(f=>f.st!=null&&f.db>state.gate&&f.clarity>VOICED).map(f=>f.st);
   if(sts.length){
     const lo=Math.floor(Math.min(...sts))-1, hi=Math.ceil(Math.max(...sts))+1, Yp=st=>rp.y+rp.h-(st-lo)/(hi-lo)*rp.h;
     g.strokeStyle='#3d3027';g.lineWidth=1;
     for(let n=Math.ceil(lo/12)*12;n<=hi;n+=12){g.beginPath();g.moveTo(L.pad,Yp(n));g.lineTo(w-8,Yp(n));g.stroke();
       g.fillStyle='#5a4a3e';g.fillText('C'+(n/12-1),L.pad+3,Yp(n)-6)}
-    for(const f of fr){if(f.st==null||f.db<=state.gate||f.clarity<=.75)continue;
+    for(const f of fr){if(f.st==null||f.db<=state.gate||f.clarity<=VOICED)continue;
       g.fillStyle='#d6ab52';g.fillRect(X(f.t),Yp(f.st)-1.5,Math.max(2,X(f.t+HOP)-X(f.t)),3)}
   }
 

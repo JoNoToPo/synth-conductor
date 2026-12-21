@@ -5,6 +5,7 @@
 const MP='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const FACE_MODEL='https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const HOP=0.02;          // seconds between audio frames
+const VOICED=0.7;        // how clean a frame's pitch must be to count as voiced
 const FACE_FPS=10;       // face and movement samples per second
 
 /* ---- Voice ---- */
@@ -19,13 +20,13 @@ async function decodeAudio(buf){
   return {x:out,sr,duration:ab.duration};
 }
 // YIN pitch: the lag where the signal best matches itself, as long as the match is clean (low aperiodicity)
-function yin(x,start,win,sr,minF=70,maxF=1000){
+function yin(x,start,win,sr,minF=55,maxF=1000){
   const maxLag=Math.min(Math.floor(sr/minF),win-1), minLag=Math.max(2,Math.floor(sr/maxF));
   const d=new Float32Array(maxLag+1);
   for(let tau=1;tau<=maxLag;tau++){let s=0;for(let i=0;i<win-maxLag;i++){const v=x[start+i]-x[start+i+tau];s+=v*v}d[tau]=s}
   let run=0, best=-1;
   for(let tau=1;tau<=maxLag;tau++){run+=d[tau];const cm=run?d[tau]*tau/run:1;d[tau]=cm}
-  for(let tau=minLag;tau<=maxLag;tau++){if(d[tau]<0.15){while(tau+1<=maxLag&&d[tau+1]<d[tau])tau++;best=tau;break}}
+  for(let tau=minLag;tau<=maxLag;tau++){if(d[tau]<0.2){while(tau+1<=maxLag&&d[tau+1]<d[tau])tau++;best=tau;break}}
   if(best<0)return {f0:0,clarity:0};
   // parabolic fit between lags for a finer pitch
   const a=d[best-1]??d[best], b=d[best], c=d[best+1]??d[best], den=a-2*b+c, off=den?0.5*(a-c)/den:0;
@@ -36,8 +37,19 @@ function analyseVoice(audio){
   for(let s=0;s+win<x.length;s+=hop){
     let e=0;for(let i=0;i<win;i++)e+=x[s+i]*x[s+i];
     const db=10*Math.log10(e/win+1e-10);
-    const p=db>-55?yin(x,s,win,sr):{f0:0,clarity:0};
+    const p=db>-80?yin(x,s,win,sr):{f0:0,clarity:0};   // quiet, breathy singing still has a pitch
     frames.push({t:s/sr,db,f0:p.f0,clarity:p.clarity,st:p.f0?12*Math.log2(p.f0/440)+69:null});
+  }
+  // Bridge dropouts of up to 60 ms inside a vowel (same pitch either side): a soft or breathy voice loses
+  // its pitch for a frame or two, which would otherwise chop one sung note into syllable-sized pieces
+  for(let i=1;i<frames.length-1;i++){
+    if(frames[i].st!=null||frames[i-1].st==null)continue;
+    let j=i;while(j<frames.length&&frames[j].st==null&&j-i<3)j++;
+    if(j<frames.length&&frames[j].st!=null&&Math.abs(frames[j].st-frames[i-1].st)<1.5){
+      for(let k=i;k<j;k++){const r=(k-i+1)/(j-i+1);frames[k].st=frames[i-1].st+(frames[j].st-frames[i-1].st)*r;
+        frames[k].f0=440*2**((frames[k].st-69)/12);frames[k].clarity=Math.min(frames[i-1].clarity,frames[j].clarity);frames[k].bridged=true}
+      i=j;
+    }
   }
   // Octave slips: a lone frame an octave off its neighbours is folded back
   for(let i=1;i<frames.length-1;i++){const a=frames[i-1].st,b=frames[i].st,c=frames[i+1].st;
@@ -130,7 +142,16 @@ function findSections(frames,visual,gate){
   const quiet=[];let qs=0;
   for(const sec of [...secs,{a:frames.length,b:frames.length}]){if(sec.a-qs>Math.round(1.5/HOP))quiet.push({a:qs,b:sec.a-1,quiet:true});qs=sec.b+1}
   const all=[...secs,...quiet].sort((p,q)=>p.a-q.a);
-  return all.map(sec=>describe(sec,frames,visual,gate)).filter(Boolean);
+  const out=all.map(sec=>describe(sec,frames,visual,gate)).filter(Boolean);
+  // Performers rarely flip between singing and speaking phrase by phrase. When some of the clip is clearly sung,
+  // in-between phrases (soft, gliding, half-spoken) and ones too short to judge lean the same way
+  const clearlySung=out.some(s=>s.auto==='singing'&&s.sing>0.6);
+  for(const s of out)if(s.auto==='acting'&&s.voicedN>=10&&clearlySung&&s.sing>=0.12){
+    s.auto='singing';s.why=`between sung and spoken (${Math.round(s.sing*100)}%), so sung like the rest of the clip`}
+  for(const s of out)if(s.auto==='acting'&&s.voicedN<10){
+    const near=out.filter(o=>o!==s&&o.voicedN>=10).sort((p,q)=>Math.abs(p.t0-s.t0)-Math.abs(q.t0-s.t0))[0];
+    if(near){s.auto=near.auto;s.why='too short to tell, so like the phrase next to it'}}
+  return out;
 }
 function describe(sec,frames,visual,gate){
   const t0=frames[sec.a].t, t1=frames[sec.b].t+HOP;
@@ -143,23 +164,29 @@ function describe(sec,frames,visual,gate){
     return {t0,t1,auto:'dancing',mode:null,move,mood,intensity,sing:0,voiced:0,why:'no voice, lots of movement'};
   }
   const fr=frames.slice(sec.a,sec.b+1), above=fr.filter(f=>f.db>gate);
-  const voicedF=above.filter(f=>f.st!=null&&f.clarity>0.75);
-  const voiced=voicedF.length/Math.max(1,above.length);
-  // a held note: a run of at least 120 ms staying within a third of a semitone
-  let held=0,run=1;
-  for(let i=1;i<fr.length;i++){
-    const a=fr[i-1].st,b=fr[i].st;
-    if(a!=null&&b!=null&&Math.abs(a-b)<0.33)run++;
-    else{if(run>=6)held+=run;run=1}
+  const isV=f=>f.st!=null&&f.clarity>VOICED;
+  const voicedF=above.filter(isV);
+  // Singing keeps the voice going: vowels stretched over long unbroken runs. Speech breaks into
+  // syllables of 100 to 200 ms between consonants. So: how much of the voiced time sits in runs of 260 ms or more
+  let longRun=0,run=0;
+  for(let i=0;i<=fr.length;i++){if(i<fr.length&&isV(fr[i]))run++;else{if(run>=13)longRun+=run;run=0}}
+  const sustained=longRun/Math.max(1,voicedF.length);
+  // Notes: stretches of 160 ms or more within half a semitone of where they started (allows vibrato and scoops)
+  let held=0,start=-1;
+  for(let i=0;i<=fr.length;i++){
+    const ok=i<fr.length&&isV(fr[i]);
+    if(ok&&start>=0&&Math.abs(fr[i].st-fr[start].st)<0.6)continue;
+    if(start>=0&&i-start>=8)held+=i-start;
+    start=ok?i:-1;
   }
-  if(run>=6)held+=run;
   const heldShare=held/Math.max(1,voicedF.length);
-  const sing=Math.min(1,0.65*heldShare+0.35*voiced);
-  const auto=move>0.6&&sing<0.4?'dancing':sing>0.55?'singing':'acting';
-  const why=auto==='singing'?`holds notes ${Math.round(heldShare*100)}% of the time`
+  const sing=Math.min(1,0.55*sustained+0.45*heldShare);
+  const auto=move>0.6&&sing<0.3?'dancing':sing>0.45?'singing':'acting';
+  const pct=v=>Math.round(v*100)+'%';
+  const why=auto==='singing'?`long sung vowels (${pct(sustained)}), held notes ${pct(heldShare)}`
     :auto==='dancing'?'more movement than voice'
-    :`speech-like pitch (holds notes ${Math.round(heldShare*100)}%)`;
+    :`speech-like: short syllables (long vowels ${pct(sustained)})`;
   const notes=voicedF.map(f=>f.st);
-  return {t0,t1,auto,mode:null,move,mood,intensity,sing,voiced,why,
+  return {t0,t1,auto,mode:null,move,mood,intensity,sing,sustained,heldShare,voicedN:voicedF.length,why,
     pitchLow:notes.length?Math.min(...notes):null,pitchHigh:notes.length?Math.max(...notes):null};
 }
