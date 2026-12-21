@@ -23,7 +23,11 @@ const MOODS={
     pref:{I:1,IV:.9,V:.85,vi:.6,ii:.5,iii:.3},home:'I'},
 };
 // The diatonic chords used, on the major scale of the clip's key (vi is the relative minor's home chord)
-const DEG={I:[0,'maj'],ii:[2,'min'],iii:[4,'min'],IV:[5,'maj'],V:[7,'maj'],vi:[9,'min']};
+const DEG={I:[0,'maj'],ii:[2,'min'],iii:[4,'min'],IV:[5,'maj'],V:[7,'maj'],vi:[9,'min'],
+  // Chords from outside the key, for melodies with accidentals: II and III lean into V and vi, iv, ♭VI and ♭VII are
+  // borrowed from the minor. They score low on taste, so they're only chosen when the held notes clearly call for them
+  II:[2,'maj'],III:[4,'maj'],iv:[5,'min'],bVI:[8,'maj'],bVII:[10,'maj']};
+const BORROWED={II:.1,III:.15,iv:.2,bVI:.15,bVII:.2};
 const MAJ_PROFILE=[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88];
 const PCN=['C','D♭','D','E♭','E','F','F♯','G','A♭','A','B♭','B'];
 const SHARPS=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'], FLATS=['C','D♭','D','E♭','E','F','G♭','G','A♭','A','B♭','B'];
@@ -116,7 +120,7 @@ function chooseChords(wins,tonic){
   const score=(w,d)=>{const m=MOODS[w.mood];
     const pcs=chordPcs(tonic,d), tot=w.pcs.reduce((a,b)=>a+b,0);
     const fit=w.mode==='singing'&&!w.spoken&&tot?pcs.reduce((a,p)=>a+w.pcs[p],0)/tot:0.5;   // speech pitch isn't a melody
-    return 2.2*fit+m.pref[d]};
+    return 2.2*fit+(m.pref[d]??BORROWED[d]*(m===MOODS.sombre&&d!=='II'&&d!=='III'?2:1)-.1)};
   const move=(a,b)=>{if(a===b)return -.7;const iv=((DEG[b][0]-DEG[a][0])%12+12)%12;return iv===5||iv===7?.3:0};
   // Viterbi
   let best=degs.map(d=>({s:score(wins[0],d),path:[d]}));
