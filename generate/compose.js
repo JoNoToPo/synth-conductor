@@ -132,6 +132,17 @@ function windowsFor(sec,frames,state){
 }
 
 /* ---- Choosing chords: best path through the windows (fit to the sung notes + the mood's taste + good motion) ---- */
+// How chords lead into each other: the common moves of tonal music (home -> away -> tension -> home), from strong
+// (+0.8, V to I) to unusual (-0.5, anything not listed). This, not the moment-by-moment fit, carries the music
+const NEXT={
+  I:{IV:.6,V:.5,vi:.5,ii:.4,iii:.2,bVII:.2,bVI:.1,iv:.1},
+  ii:{V:.8,IV:.1,vi:.1,II:.1},
+  iii:{vi:.6,IV:.5,ii:.2},
+  IV:{V:.6,I:.5,ii:.3,iv:.4,vi:.2,bVII:.2},
+  V:{I:.8,vi:.5,IV:.2},
+  vi:{IV:.6,ii:.5,V:.3,iii:.2,I:.2},
+  II:{V:.8},III:{vi:.8,IV:.2},iv:{I:.6,V:.3},bVI:{bVII:.6,V:.4,IV:.2},bVII:{I:.6,IV:.3}};
+const PHRASE_END={I:.5,vi:.35,V:.3,IV:.1};   // where a sung phrase comes to rest: home, the relative minor, or a half cadence
 function chooseChords(wins){
   // How well a chord sits under the held notes: a note in the chord is good, a note a half step from a chord tone
   // (or a tritone from its root) is what sounds wrong; anything else (a 9th, a 6th) is colour and costs nothing
@@ -141,20 +152,28 @@ function chooseChords(wins){
       if(pcs.some(t=>{const d=((pc-t)%12+12)%12;return d===1||d===11}))s-=1.2*wt;
       else if(((pc-root)%12+12)%12===6)s-=.6*wt}
     return tot?s/tot:0};
-  const score=(w,id)=>{const m=MOODS[w.mood], {deg,shape}=parseChord(id);
+  const local=(w,id,i)=>{const m=MOODS[w.mood], {deg,shape}=parseChord(id);
     if(w.spoken&&shape!=='five')return -9;            // half-spoken: open fifths only
-    const settled=w.settled;                          // clear, steady singing earns full chords
-    const shapeCost=shape==='base'?(settled?0:.15):shape==='five'?.25:.05;
-    const taste=m.pref[deg]??BORROWED[deg]*(m===MOODS.sombre&&deg!=='II'&&deg!=='III'?2:1)-.1;
+    const shapeCost=shape==='base'?(w.settled?0:.15):shape==='five'?.25:.05;
+    const taste=.5*(m.pref[deg]??BORROWED[deg]*(m===MOODS.sombre&&deg!=='II'&&deg!=='III'?2:1)-.1);
     const f=w.mode==='singing'&&w.pcs.some(Boolean)?fit(w,id):.3;   // speech pitch isn't a melody
-    return 2.2*f+taste-shapeCost};
-  const move=(a,wa,b,wb)=>{const ra=chordRoot(wa.tonic,a),rb=chordRoot(wb.tonic,b);if(a===b&&wa.tonic===wb.tonic)return -.7;
-    const iv=((rb-ra)%12+12)%12;return iv===5||iv===7?.3:ra===rb?.1:0};
-  let best=candidates(wins[0].tonic).map(id=>({s:score(wins[0],id),path:[id]}));
+    const endsPhrase=i===wins.length-1||wins[i+1].sec!==w.sec;
+    return 1.6*f+taste-shapeCost+(endsPhrase?(PHRASE_END[deg]||0):0)};
+  // Moving from one chord to the next: the progression, notes the two share (smooth voice leading), and keeping
+  // the same texture (not flicking between sus, fifths and full chords)
+  const move=(a,wa,b,wb)=>{
+    const A=parseChord(a),B=parseChord(b);
+    if(a===b&&wa.tonic===wb.tonic)return -.25;        // holding a chord is fine now and then
+    let s;
+    if(wa.tonic===wb.tonic)s=A.deg===B.deg?0:(NEXT[A.deg]?.[B.deg]??-.5);
+    else{const iv=((chordRoot(wb.tonic,b)-chordRoot(wa.tonic,a))%12+12)%12;s=iv===5||iv===7?.4:-.2}   // a key change goes best by a 4th or 5th
+    const pa=chordPcs(wa.tonic,a),pb=chordPcs(wb.tonic,b), common=pa.filter(p=>pb.includes(p)).length;
+    return 1.5*s+.15*common-(A.shape!==B.shape?.35:0)};
+  let best=candidates(wins[0].tonic).map(id=>({s:local(wins[0],id,0)+(parseChord(id).deg==='I'||parseChord(id).deg==='vi'?.3:0),path:[id]}));
   for(let i=1;i<wins.length;i++){
     best=candidates(wins[i].tonic).map(id=>{let top=null;
       for(const p of best){const v=p.s+move(p.path[p.path.length-1],wins[i-1],id,wins[i]);if(!top||v>top.v)top={v,p}}
-      return {s:top.v+score(wins[i],id),path:[...top.p.path,id]}});
+      return {s:top.v+local(wins[i],id,i),path:[...top.p.path,id]}});
   }
   // the last chord comes home to the mood's home chord (any shape), so the clip ends resolved
   const last=wins[wins.length-1], home=MOODS[last.mood].home;
