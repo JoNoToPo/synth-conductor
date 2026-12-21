@@ -31,11 +31,24 @@ const spell=(tonic,pc)=>([0,2,4,7,9,11].includes(tonic)?SHARPS:FLATS)[((pc%12)+1
 const mtof=m=>440*2**((m-69)/12);
 const isVoiced=f=>f.st!=null&&f.clarity>VOICED;
 
+/* ---- Tuning: singers without a reference pitch sit between the piano's notes, and drift from phrase to phrase.
+   The test takes wandered from 30 cents flat to 50 sharp. So each phrase's tuning is measured from its steady
+   held notes (where the voice isn't gliding), and the music is retuned to match it, phrase by phrase ---- */
+function tuningOf(frames,t0,t1){
+  let x=0,y=0,n=0;
+  for(let i=2;i<frames.length;i++){const f=frames[i],a=frames[i-1],b=frames[i-2];
+    if(f.t<t0||f.t>t1||!isVoiced(f)||a.st==null||b.st==null||Math.abs(f.st-a.st)>.25||Math.abs(a.st-b.st)>.25)continue;
+    const ang=2*Math.PI*f.st;x+=Math.cos(ang);y+=Math.sin(ang);n++}
+  // the average position between semitones, on a circle so +45 and -45 cents don't cancel into nonsense
+  return n<6?{cents:0,conf:0}:{cents:Math.round(Math.atan2(y,x)/(2*Math.PI)*100),conf:Math.hypot(x,y)/n};
+}
+const pcOf=(st,cents)=>((Math.round(st-cents/100)%12)+12)%12;
+
 /* ---- Key: the major scale (and its relative minor) that best fits every sung note, weighted by length ---- */
 function findKey(frames,sections){
   const h=new Array(12).fill(0);
   for(const s of sections){if((s.mode||s.auto)==='ignore')continue;
-    for(const f of frames)if(f.t>=s.t0&&f.t<=s.t1&&isVoiced(f))h[((Math.round(f.st)%12)+12)%12]++}
+    for(const f of frames)if(f.t>=s.t0&&f.t<=s.t1&&isVoiced(f))h[pcOf(f.st,s.cents||0)]++}
   const total=h.reduce((a,b)=>a+b,0);
   if(!total)return {tonic:0,conf:0};
   let best=0,bestR=-2;
@@ -58,7 +71,7 @@ function windowsFor(sec,frames){
     cuts.push(near??ideal)}
   cuts.push(sec.t1);
   const out=[];for(let k=0;k<n;k++){const w={t0:cuts[k],t1:cuts[k+1],sec,mood:sec.mood||'neutral',mode,pcs:new Array(12).fill(0),top:-99};
-    for(const f of frames)if(f.t>=w.t0&&f.t<w.t1&&isVoiced(f)){w.pcs[((Math.round(f.st)%12)+12)%12]++;w.top=Math.max(w.top,f.st+(f.db-sec.loud)/12)}
+    for(const f of frames)if(f.t>=w.t0&&f.t<w.t1&&isVoiced(f)){w.pcs[pcOf(f.st,sec.cents||0)]++;w.top=Math.max(w.top,f.st+(f.db-sec.loud)/12)}
     out.push(w)}
   return out;
 }
@@ -88,6 +101,13 @@ function composePlan(state){
   const frames=state.frames, secs=state.sections.filter(s=>(s.mode||s.auto)!=='ignore');
   if(!secs.length)return null;
   for(const s of secs){const v=frames.filter(f=>f.t>=s.t0&&f.t<=s.t1&&isVoiced(f));s.loud=v.length?avg(...v.map(f=>f.db)):-40}
+  // each phrase's tuning; a phrase too gliding or short to measure borrows from the nearest one that isn't
+  const tuneOn=state.tuneToVoice!==false;
+  for(const s of secs){const t=tuningOf(frames,s.t0,s.t1);s.cents=t.cents;s.tuneConf=t.conf}
+  const sure=secs.filter(s=>s.tuneConf>=.25&&(s.mode||s.auto)==='singing');
+  for(const s of secs){
+    if(!tuneOn||!sure.length){s.cents=0;continue}
+    if(!(s.tuneConf>=.25&&(s.mode||s.auto)==='singing'))s.cents=sure.slice().sort((p,q)=>Math.abs(p.t0-s.t0)-Math.abs(q.t0-s.t0))[0].cents}
   const key=findKey(frames,secs);
   const wins=secs.flatMap(s=>windowsFor(s,frames));
   const degs=chooseChords(wins,key.tonic);
@@ -100,7 +120,8 @@ function composePlan(state){
   // Voice range, so the music keeps out of its way
   const v=frames.filter(isVoiced).map(f=>f.st).sort((a,b)=>a-b);
   const lo=v.length?v[Math.floor(v.length*.05)]:48, hi=v.length?v[Math.floor(v.length*.95)]:60;
-  return {key,wins,climax,voiceLo:lo,voiceHi:hi,keyName:`${spell(key.tonic,key.tonic)} major / ${spell(key.tonic,key.tonic+9)} minor`};
+  const tunings=secs.map(s=>s.cents);
+  return {key,wins,climax,voiceLo:lo,voiceHi:hi,tuneRange:[Math.min(...tunings),Math.max(...tunings)],keyName:`${spell(key.tonic,key.tonic)} major / ${spell(key.tonic,key.tonic+9)} minor`};
 }
 
 /* ---- Voicing: chord tones placed above or below the voice ---- */
@@ -110,14 +131,14 @@ function voice(pcs,low,high,count){
 /* ---- Rendering ---- */
 function impulse(ctx,sec=2.8){const n=Math.floor(ctx.sampleRate*sec),b=ctx.createBuffer(2,n,ctx.sampleRate);
   for(let c=0;c<2;c++){const d=b.getChannelData(c);let seed=c+1;for(let i=0;i<n;i++){seed=(seed*16807)%2147483647;d[i]=((seed/2147483647)*2-1)*Math.pow(1-i/n,3)}}return b}
-function playNote(ctx,dest,def,midi,t,dur,vel,cut){
+function playNote(ctx,dest,def,midi,t,dur,vel,cut,cents=0){
   const f=ctx.createBiquadFilter();f.type='lowpass';f.frequency.value=cut??def.cut;f.Q.value=.5;f.connect(dest);
   const env=ctx.createGain();env.connect(f);const peak=vel,sus=vel*def.s,off=t+dur;
   env.gain.setValueAtTime(0,t);env.gain.linearRampToValueAtTime(peak,t+def.a);
   env.gain.setTargetAtTime(sus,t+def.a,def.d/3);env.gain.setValueAtTime(sus,Math.max(off,t+def.a+.01));
   env.gain.setTargetAtTime(0,Math.max(off,t+def.a+.01),def.r/4);
   for(const [type,det,ratio,lvl,fade] of def.osc){
-    const o=ctx.createOscillator();o.type=type;o.frequency.value=mtof(midi)*ratio;o.detune.value=det;
+    const o=ctx.createOscillator();o.type=type;o.frequency.value=mtof(midi)*ratio;o.detune.value=det+cents;
     const g=ctx.createGain();g.gain.value=lvl;
     if(fade){g.gain.setValueAtTime(lvl,t);g.gain.setTargetAtTime(lvl*.05,t,fade/3)}
     o.connect(g);g.connect(env);o.start(t);o.stop(off+def.r*2+.1);
@@ -134,22 +155,22 @@ async function renderPlan(plan,state){
   const padLow=above?Math.max(52,Math.round(plan.voiceHi)+1):48, padHigh=above?padLow+14:Math.min(Math.round(plan.voiceLo)-1,67);
   const bassTop=Math.min(Math.round(plan.voiceLo)-5,43);
   wins.forEach((w,i)=>{
-    const m=MOODS[w.mood], pcs=chordPcs(T,w.deg), dur=Math.max(.3,w.end-w.start);
+    const m=MOODS[w.mood], pcs=chordPcs(T,w.deg), dur=Math.max(.3,w.end-w.start), c=w.sec.cents||0;
     let lvl=m.padLvl*(w.mode==='acting'?.8:1);
     // the swell: the chord before the climax grows into it, the climax itself opens up an octave higher
     if(climax&&wins[i+1]===climax)lvl*=1.25;
     const notes=voice(pcs,padLow,padHigh,4);
     if(climax===w)notes.push(notes[notes.length-1]+12);
-    for(const n of notes)playNote(ctx,bus,G_SOUNDS[m.pad],n,w.start,dur,lvl*(climax===w?1.3:1),m.cut*(climax===w?1.4:1));
+    for(const n of notes)playNote(ctx,bus,G_SOUNDS[m.pad],n,w.start,dur,lvl*(climax===w?1.3:1),m.cut*(climax===w?1.4:1),c);
     // bass: the root, under the voice
     let root=(T+DEG[w.deg][0])%12, b=bassTop;while(((b%12)+12)%12!==root)b--;
-    playNote(ctx,bus,G_SOUNDS.bass,b,w.start,dur,m.bassLvl);
+    playNote(ctx,bus,G_SOUNDS.bass,b,w.start,dur,m.bassLvl,undefined,c);
     // keys: a low toll on each change (sombre), a soft chord (neutral), or a rising arpeggio across the window (hopeful)
-    if(m.keys==='toll')playNote(ctx,bus,G_SOUNDS.piano,b+12,w.t0,1.5,.18,2200);
-    else if(m.keys==='chord')for(const n of voice(pcs,padLow+12,padLow+26,3))playNote(ctx,bus,G_SOUNDS.piano,n,w.t0,1.2,.08);
+    if(m.keys==='toll')playNote(ctx,bus,G_SOUNDS.piano,b+12,w.t0,1.5,.18,2200,c);
+    else if(m.keys==='chord')for(const n of voice(pcs,padLow+12,padLow+26,3))playNote(ctx,bus,G_SOUNDS.piano,n,w.t0,1.2,.08,undefined,c);
     else if(w.mode!=='acting'){
       const arp=voice([...pcs,(root+2)%12],padLow+7,padLow+31,8), steps=Math.max(4,Math.round((w.end-w.t0)/.32));
-      for(let k=0;k<steps;k++){const t=w.t0+k*(w.end-w.t0)/steps;if(t>=state.duration-.2)break;playNote(ctx,bus,G_SOUNDS.piano,arp[k%arp.length],t,.6,.07*(1-.4*k/steps),4200)}
+      for(let k=0;k<steps;k++){const t=w.t0+k*(w.end-w.t0)/steps;if(t>=state.duration-.2)break;playNote(ctx,bus,G_SOUNDS.piano,arp[k%arp.length],t,.6,.07*(1-.4*k/steps),4200,c)}
     }
   });
   // Under dialogue the music dips while the voice is going and comes back up in the pauses

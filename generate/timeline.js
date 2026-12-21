@@ -1,7 +1,7 @@
 /* ---------- Timeline: load a clip, run the analysis, and draw what it found ----------
    Lanes from the top: sections (by mode), voice loudness with the draggable gate, pitch, face mood, movement. */
 const $=id=>document.getElementById(id);
-const state={file:null,audio:null,frames:null,visual:null,gate:-40,sections:[],duration:0,plan:null,music:null,clipMood:'neutral'};
+const state={tuneToVoice:true,file:null,audio:null,frames:null,visual:null,gate:-40,sections:[],duration:0,plan:null,music:null,clipMood:'neutral'};
 const MODE_COL={acting:'#83b9a9',singing:'#d6ab52',dancing:'#b59ad7'};
 const MODE_NAME={acting:'Acting',singing:'Singing',dancing:'Dancing',ignore:'Ignore'};
 const video=$('video'), cv=$('tl'), g=cv.getContext('2d');
@@ -200,6 +200,7 @@ $('exportBtn').addEventListener('click',()=>{
 const mctx={ctx:null,src:null,gain:null};
 function clearMusic(msg){stopMusic();state.plan=null;state.music=null;$('wavBtn').disabled=true;$('keyInfo').textContent=msg||'';draw()}
 function stale(){if(state.plan)$('keyInfo').textContent='Changed since the last score. Press Score it to hear it.'}
+$('tuneVoice').addEventListener('change',e=>{state.tuneToVoice=e.target.checked;stale()});
 $('clipMood').addEventListener('change',e=>{state.clipMood=e.target.value;for(const s of state.sections)s.mood=state.clipMood;renderList();stale()});
 $('scoreBtn').addEventListener('click',async()=>{
   const btn=$('scoreBtn');btn.disabled=true;btn.textContent='Writing…';
@@ -209,7 +210,9 @@ $('scoreBtn').addEventListener('click',async()=>{
     if(!state.plan){$('keyInfo').textContent='Nothing to score: no sections above the gate.';return}
     state.music=await renderPlan(state.plan,state);
     const k=state.plan.key;
-    $('keyInfo').textContent=`Key: ${state.plan.keyName}${k.conf<.5?' (a loose fit; the singing wanders between keys)':''}. ${state.plan.wins.length} chords`+
+    const [c0,c1]=state.plan.tuneRange, cs=c=>`${Math.abs(c)} cents ${c<0?'flat':'sharp'}`;
+    const tuneTxt=!state.tuneToVoice?' Tuned to standard pitch.':c0===c1?(c0?` Tuned to the voice: ${cs(c0)}.`:''):` Tuned to the voice, phrase by phrase: from ${cs(c0)} to ${cs(c1)}.`;
+    $('keyInfo').textContent=`Key: ${state.plan.keyName}${k.conf<.5?' (a loose fit; the singing wanders between keys)':''}.${tuneTxt} ${state.plan.wins.length} chords`+
       (state.plan.climax?`, building to ${fmt(state.plan.climax.t0)} ▲.`:'.')+' Press play on the video.';
     $('wavBtn').disabled=false;draw();
     if(!video.paused)startMusic();
