@@ -9,17 +9,17 @@
 const G_SOUNDS={
   strings:{osc:[['sawtooth',-5,1,.4],['sawtooth',5,1,.4],['sawtooth',0,2,.08]],a:.45,d:.6,s:.8,r:1.6,cut:1500},
   glass:{osc:[['sine',0,1,.55],['sine',4,2,.28],['triangle',-4,3,.09],['sine',0,4,.06]],a:.5,d:.8,s:.9,r:1.8,cut:5200},
-  pad:{osc:[['sawtooth',-8,1,.5],['sawtooth',8,1,.5],['sine',0,.5,.6]],a:.3,d:.5,s:.75,r:1.4,cut:2200},
+  pad:{osc:[['sawtooth',-8,1,.5],['sawtooth',8,1,.5],['sine',0,1,.4]],a:.3,d:.5,s:.75,r:1.4,cut:2200},   // 1.0's pad minus its sub-octave: under a voice it was mud
   piano:{osc:[['sine',-1.2,1,.42,12],['sine',1.2,1,.36,14],['sine',0,2.002,.26,5],['triangle',0,3.006,.11,2],['sine',0,4.012,.07,.9]],a:.002,d:1.2,s:.35,r:.6,cut:5200,strike:true},
-  bass:{osc:[['sine',0,1,.8],['triangle',0,2,.12]],a:.25,d:.5,s:.85,r:1.2,cut:900},
+  bass:{osc:[['triangle',0,1,.7],['sine',0,2,.25]],a:.25,d:.5,s:.85,r:1.2,cut:900},
 };
 // How each mood is played
 const MOODS={
-  sombre:{label:'Sombre',pad:'strings',padLvl:.16,cut:1300,bassLvl:.32,keys:'toll',verb:.42,
+  sombre:{label:'Sombre',pad:'strings',padLvl:.16,cut:1300,bassLvl:.11,keys:'toll',verb:.42,
     pref:{vi:1,ii:.85,IV:.8,iii:.5,V:.45,I:.4},home:'vi'},
-  neutral:{label:'Neutral',pad:'pad',padLvl:.12,cut:2000,bassLvl:.28,keys:'chord',verb:.34,
+  neutral:{label:'Neutral',pad:'pad',padLvl:.12,cut:2000,bassLvl:.1,keys:'chord',verb:.34,
     pref:{I:.8,vi:.8,IV:.8,V:.6,ii:.6,iii:.4},home:'I'},
-  hopeful:{label:'Hopeful',pad:'glass',padLvl:.15,cut:3600,bassLvl:.26,keys:'arp',verb:.32,
+  hopeful:{label:'Hopeful',pad:'glass',padLvl:.15,cut:3600,bassLvl:.09,keys:'arp',verb:.32,
     pref:{I:1,IV:.9,V:.85,vi:.6,ii:.5,iii:.3},home:'I'},
 };
 // The diatonic chords used, on the major scale of the clip's key (vi is the relative minor's home chord)
@@ -118,11 +118,7 @@ function windowsFor(sec,frames,state){
     const nts=notesOf(frames,w.t0,w.t1), held=nts.reduce((a,x)=>a+x.dur,0);
     w.cents=sec.cents||0;
     if(held>=.2&&state.tuneToVoice!==false){let x=0,y=0;for(const nt of nts){const g=2*Math.PI*nt.st;x+=Math.cos(g)*nt.dur;y+=Math.sin(g)*nt.dur}
-      // kept within half a semitone of the phrase's tuning, so a note sitting right between two keys doesn't flip
-      // the whole chord a semitone (+48 and -52 cents are the same place, read from opposite sides)
-      const raw=Math.round(Math.atan2(y,x)/(2*Math.PI)*100), base=sec.cents||0;
-      // and only nudged (up to 20 cents): retuning the whole band further than that between chords sounds seasick
-      w.cents=base+Math.max(-20,Math.min(20,((raw-base+150)%100+100)%100-50));
+      w.cents=sec.cents||0;   // (the clip's one tuning; see composePlan)
       for(let i=0;i<12;i++)w.pcs[i]=0;for(const nt of nts)w.pcs[pcOf(nt.st,w.cents)]+=nt.dur*(nt.dur>.3?2:1)}
     // Half-spoken lines (little held pitch among lots of voice) get open fifths: no third to clash with a spoken pitch
     const voicedT=frames.filter(f=>f.t>=w.t0&&f.t<w.t1&&isVoiced(f)).length*HOP;
@@ -188,10 +184,12 @@ function composePlan(state){
   // each phrase's tuning; a phrase too gliding or short to measure borrows from the nearest one that isn't
   const tuneOn=state.tuneToVoice!==false;
   for(const s of secs){const t=tuningOf(frames,s.t0,s.t1);s.cents=t.cents;s.tuneConf=t.conf}
-  const sure=secs.filter(s=>s.tuneConf>=.25&&(s.mode||s.auto)==='singing');
-  for(const s of secs){
-    if(!tuneOn||!sure.length){s.cents=0;continue}
-    if(!(s.tuneConf>=.25&&(s.mode||s.auto)==='singing'))s.cents=sure.slice().sort((p,q)=>Math.abs(p.t0-s.t0)-Math.abs(q.t0-s.t0))[0].cents}
+  // One tuning for the whole clip. Retuning chord by chord followed the singer's drift, but it put neighbouring chords
+  // up to 40 cents apart, with one chord's tail ringing into the next: the music went sour against itself
+  let gx=0,gy=0;
+  for(const s of secs)if((s.mode||s.auto)==='singing')for(const nt of notesOf(frames,s.t0,s.t1)){const g=2*Math.PI*nt.st;gx+=Math.cos(g)*nt.dur;gy+=Math.sin(g)*nt.dur}
+  const clipCents=tuneOn&&(gx||gy)?Math.round(Math.atan2(gy,gx)/(2*Math.PI)*100):0;
+  for(const s of secs)s.cents=clipCents;
   const key=findKey(frames,secs);
   // a key you know (from the sheet music, say) beats a guess; minor keys are stored as their relative major
   if(state.keyPick&&state.keyPick!=='auto'){const [pc,q]=state.keyPick.split(':');key.tonic=q==='min'?(+pc+3)%12:+pc;key.conf=1;key.picked=true}
@@ -250,7 +248,7 @@ async function renderPlan(plan,state){
   const {key,wins,climax}=plan;
   // Above a low voice (most male singing), the chords sit just over it; above a high one, they tuck underneath
   const above=plan.voiceHi<60;
-  const padLow=above?Math.max(52,Math.round(plan.voiceHi)+1):48, padHigh=above?padLow+14:Math.min(Math.round(plan.voiceLo)-1,67);
+  const padLow=above?Math.max(55,Math.round(plan.voiceHi)+1):52, padHigh=above?padLow+16:Math.min(Math.round(plan.voiceLo)-1,69);
   const bassTop=Math.min(Math.round(plan.voiceLo)-5,43);
   wins.forEach((w,i)=>{
     const m=MOODS[w.mood], pcs=chordPcs(w.tonic,w.deg), dur=Math.max(.3,w.end-w.start), c=w.cents||0;
@@ -261,7 +259,7 @@ async function renderPlan(plan,state){
     if(climax===w)notes.push(notes[notes.length-1]+12);
     for(const n of notes)playNote(ctx,bus,G_SOUNDS[m.pad],n,w.start,dur,lvl*(climax===w?1.3:1),m.cut*(climax===w?1.4:1),c);
     // bass: the root, under the voice
-    let root=chordRoot(w.tonic,w.deg), b=bassTop;while(((b%12)+12)%12!==root)b--;
+    let root=chordRoot(w.tonic,w.deg), b=bassTop;while(((b%12)+12)%12!==root)b--;if(b<36)b+=12;   // nothing below C2: lower is felt, not heard, and turns to boom
     playNote(ctx,bus,G_SOUNDS.bass,b,w.start,dur,m.bassLvl,undefined,c);
     // keys: a low toll on each change (sombre), a soft chord (neutral), or a rising arpeggio across the window (hopeful)
     if(m.keys==='toll')playNote(ctx,bus,G_SOUNDS.piano,b+12,w.t0,1.5,.18,2200,c);
@@ -282,7 +280,7 @@ async function renderPlan(plan,state){
       if(between||rub)backOff.push([nt.t0,nt.t1])}}
   duck.gain.setValueAtTime(1,0);let last=1;
   for(const f of state.frames){const sec=wins.find(w=>f.t>=w.t0&&f.t<w.t1);
-    const target=sec&&sec.mode==='acting'&&f.db>state.gate?.45:backOff.some(([a,b])=>f.t>=a&&f.t<b)?.5:1;
+    const target=sec&&sec.mode==='acting'&&f.db>state.gate?.45:backOff.some(([a,b])=>f.t>=a&&f.t<b)?.7:1;
     if(target!==last){duck.gain.setTargetAtTime(target,f.t,target<last?.06:.3);last=target}}
   // a fade at the very end so it never cuts off
   master.gain.setValueAtTime(.9,Math.max(0,state.duration-1.2));master.gain.linearRampToValueAtTime(0,state.duration);
