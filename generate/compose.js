@@ -79,9 +79,26 @@ function findKey(frames,sections){
     const sc=cov+.15*r;if(sc>bestR){bestR=sc;best=k;bestCov=cov}}
   return {tonic:best,conf:bestCov,hist:h};
 }
+const coverage=(h,k)=>{const tot=h.reduce((x,y)=>x+y,0);return tot?SCALE.reduce((x,s)=>x+h[(k+s)%12],0)/tot:0};
 function corr(a,b){const ma=avg(...a),mb=avg(...b);let n=0,da=0,db=0;for(let i=0;i<a.length;i++){n+=(a[i]-ma)*(b[i]-mb);da+=(a[i]-ma)**2;db+=(b[i]-mb)**2}return n/Math.sqrt(da*db||1)}
-const chordPcs=(tonic,deg)=>{const [r,q]=DEG[deg];const root=(tonic+r)%12;return [root,(root+(q==='maj'?4:3))%12,(root+7)%12]};
-const chordName=(tonic,deg)=>{const [r,q]=DEG[deg];return spell(tonic,tonic+r)+(q==='min'?'m':'')};
+// A chord is a degree plus a shape: its own triad, or a forgiving shape for improvised melodies. Suspended chords and
+// open fifths have no third, so a wandering melody note rarely lands a half step from anything in them
+const SHAPES={base:null,sus2:[0,2,7],sus4:[0,5,7],five:[0,7]};
+const SHAPE_NAME={base:'',sus2:'sus2',sus4:'sus4',five:'5'};
+const parseChord=id=>{const [deg,shape='base']=id.split('|');return {deg,shape}};
+const chordRoot=(tonic,id)=>(tonic+DEG[parseChord(id).deg][0])%12;
+const chordPcs=(tonic,id)=>{const {deg,shape}=parseChord(id), root=chordRoot(tonic,id);
+  const iv=SHAPES[shape]||(DEG[deg][1]==='maj'?[0,4,7]:[0,3,7]);return iv.map(x=>(root+x)%12)};
+const chordName=(tonic,id)=>{const {deg,shape}=parseChord(id);
+  return spell(tonic,chordRoot(tonic,id))+(shape==='base'?(DEG[deg][1]==='min'?'m':''):SHAPE_NAME[shape])};
+const SCALE=[0,2,4,5,7,9,11];
+// every candidate: the triads, plus sus and fifth shapes on in-key roots whose added note is also in the key
+function candidates(tonic){
+  const out=[];const inKey=pc=>SCALE.includes(((pc-tonic)%12+12)%12);
+  for(const d of Object.keys(DEG)){out.push(d+'|base');if(BORROWED[d]!=null)continue;
+    for(const s of ['sus2','sus4','five'])if(chordPcs(tonic,d+'|'+s).every(inKey))out.push(d+'|'+s)}
+  return out;
+}
 
 /* ---- Chord windows: each phrase split into 1.5 to 3 s pieces, cut where a new sung note starts ---- */
 function windowsFor(sec,frames,state){
@@ -115,23 +132,33 @@ function windowsFor(sec,frames,state){
 }
 
 /* ---- Choosing chords: best path through the windows (fit to the sung notes + the mood's taste + good motion) ---- */
-function chooseChords(wins,tonic){
-  const degs=Object.keys(DEG);
-  const score=(w,d)=>{const m=MOODS[w.mood];
-    const pcs=chordPcs(tonic,d), tot=w.pcs.reduce((a,b)=>a+b,0);
-    const fit=w.mode==='singing'&&!w.spoken&&tot?pcs.reduce((a,p)=>a+w.pcs[p],0)/tot:0.5;   // speech pitch isn't a melody
-    return 2.2*fit+(m.pref[d]??BORROWED[d]*(m===MOODS.sombre&&d!=='II'&&d!=='III'?2:1)-.1)};
-  const move=(a,b)=>{if(a===b)return -.7;const iv=((DEG[b][0]-DEG[a][0])%12+12)%12;return iv===5||iv===7?.3:0};
-  // Viterbi
-  let best=degs.map(d=>({s:score(wins[0],d),path:[d]}));
+function chooseChords(wins){
+  // How well a chord sits under the held notes: a note in the chord is good, a note a half step from a chord tone
+  // (or a tritone from its root) is what sounds wrong; anything else (a 9th, a 6th) is colour and costs nothing
+  const fit=(w,id)=>{const pcs=chordPcs(w.tonic,id), root=pcs[0];let tot=0,s=0;
+    for(let pc=0;pc<12;pc++){const wt=w.pcs[pc];if(!wt)continue;tot+=wt;
+      if(pcs.includes(pc)){s+=wt;continue}
+      if(pcs.some(t=>{const d=((pc-t)%12+12)%12;return d===1||d===11}))s-=1.2*wt;
+      else if(((pc-root)%12+12)%12===6)s-=.6*wt}
+    return tot?s/tot:0};
+  const score=(w,id)=>{const m=MOODS[w.mood], {deg,shape}=parseChord(id);
+    if(w.spoken&&shape!=='five')return -9;            // half-spoken: open fifths only
+    const settled=w.settled;                          // clear, steady singing earns full chords
+    const shapeCost=shape==='base'?(settled?0:.15):shape==='five'?.25:.05;
+    const taste=m.pref[deg]??BORROWED[deg]*(m===MOODS.sombre&&deg!=='II'&&deg!=='III'?2:1)-.1;
+    const f=w.mode==='singing'&&w.pcs.some(Boolean)?fit(w,id):.3;   // speech pitch isn't a melody
+    return 2.2*f+taste-shapeCost};
+  const move=(a,wa,b,wb)=>{const ra=chordRoot(wa.tonic,a),rb=chordRoot(wb.tonic,b);if(a===b&&wa.tonic===wb.tonic)return -.7;
+    const iv=((rb-ra)%12+12)%12;return iv===5||iv===7?.3:ra===rb?.1:0};
+  let best=candidates(wins[0].tonic).map(id=>({s:score(wins[0],id),path:[id]}));
   for(let i=1;i<wins.length;i++){
-    best=degs.map(d=>{let top=null;for(const p of best){const v=p.s+move(p.path[p.path.length-1],d);if(!top||v>top.v)top={v,p}}
-      return {s:top.v+score(wins[i],d),path:[...top.p.path,d]}});
+    best=candidates(wins[i].tonic).map(id=>{let top=null;
+      for(const p of best){const v=p.s+move(p.path[p.path.length-1],wins[i-1],id,wins[i]);if(!top||v>top.v)top={v,p}}
+      return {s:top.v+score(wins[i],id),path:[...top.p.path,id]}});
   }
-  // the last chord comes home to the mood's home chord, so the clip ends resolved
+  // the last chord comes home to the mood's home chord (any shape), so the clip ends resolved
   const last=wins[wins.length-1], home=MOODS[last.mood].home;
-  const end=best.map(b=>({...b,s:b.s+(b.path[b.path.length-1]===home?1.5:0)})).sort((a,b)=>b.s-a.s)[0];
-  return end.path;
+  return best.map(b=>({...b,s:b.s+(parseChord(b.path[b.path.length-1]).deg===home?1.5:0)})).sort((a,b)=>b.s-a.s)[0].path;
 }
 
 /* ---- The plan: chords with times, the climax, and how loud the music sits under the voice ---- */
@@ -149,9 +176,21 @@ function composePlan(state){
   const key=findKey(frames,secs);
   // a key you know (from the sheet music, say) beats a guess; minor keys are stored as their relative major
   if(state.keyPick&&state.keyPick!=='auto'){const [pc,q]=state.keyPick.split(':');key.tonic=q==='min'?(+pc+3)%12:+pc;key.conf=1;key.picked=true}
+  // The key may wander with an improviser: each phrase is judged with its neighbours, and moves only when another
+  // key clearly holds its notes better (by 10 points or more), so it doesn't flicker
+  let cur=key.tonic;
+  secs.forEach((s,i)=>{
+    if(key.picked){s.tonic=cur;return}
+    const loc=findKey(frames,secs.slice(Math.max(0,i-1),i+2)), covCur=loc.hist?coverage(loc.hist,cur):1;
+    if(loc.conf>0&&loc.conf-covCur>=.1)cur=loc.tonic;
+    s.tonic=cur});
   const wins=secs.flatMap(s=>windowsFor(s,frames,state));
-  const degs=chooseChords(wins,key.tonic);
-  wins.forEach((w,i)=>{w.deg=degs[i];w.name=chordName(key.tonic,w.deg)});
+  for(const w of wins){w.tonic=w.sec.tonic;
+    const held=w.pcs.reduce((x,y)=>x+y,0), top3=[...w.pcs].sort((x,y)=>y-x).slice(0,3).reduce((x,y)=>x+y,0);
+    w.settled=held>.4&&top3/held>.8}                   // long held notes on a few pitches
+  const ids=chooseChords(wins);
+  wins.forEach((w,i)=>{w.deg=ids[i];w.name=chordName(w.tonic,w.deg)});
+  const keysUsed=[...new Set(secs.map(s=>s.tonic))];
   // Each chord sounds until the next one starts: through the pauses, so the music breathes while the performer does
   for(let i=0;i<wins.length;i++){const w=wins[i];w.start=i===0?Math.max(0,w.t0-.8):w.t0-.12;w.end=i<wins.length-1?wins[i+1].t0:state.duration}
   // Look-ahead: the biggest sung moment (high and loud), and a swell that arrives on it
@@ -161,7 +200,7 @@ function composePlan(state){
   const v=frames.filter(isVoiced).map(f=>f.st).sort((a,b)=>a-b);
   const lo=v.length?v[Math.floor(v.length*.05)]:48, hi=v.length?v[Math.floor(v.length*.95)]:60;
   const tunings=secs.map(s=>s.cents);
-  return {key,wins,climax,voiceLo:lo,voiceHi:hi,tuneRange:[Math.min(...tunings),Math.max(...tunings)],keyName:`${spell(key.tonic,key.tonic)} major / ${spell(key.tonic,key.tonic+9)} minor`};
+  return {key,wins,climax,voiceLo:lo,voiceHi:hi,tuneRange:[Math.min(...tunings),Math.max(...tunings)],keyName:keysUsed.map(t=>`${spell(t,t)} major / ${spell(t,t+9)} minor`).join(', moving to ')};
 }
 
 /* ---- Voicing: chord tones placed above or below the voice ---- */
@@ -189,21 +228,21 @@ async function renderPlan(plan,state){
   const bus=ctx.createGain(), duck=ctx.createGain(), master=ctx.createGain(), verb=ctx.createConvolver(), wet=ctx.createGain(), comp=ctx.createDynamicsCompressor();
   verb.buffer=impulse(ctx);bus.connect(duck);duck.connect(comp);duck.connect(verb);verb.connect(wet);wet.connect(comp);comp.connect(master);master.connect(ctx.destination);
   master.gain.value=.9;wet.gain.value=MOODS[plan.wins[0].mood].verb;
-  const {key,wins,climax}=plan, T=key.tonic;
+  const {key,wins,climax}=plan;
   // Above a low voice (most male singing), the chords sit just over it; above a high one, they tuck underneath
   const above=plan.voiceHi<60;
   const padLow=above?Math.max(52,Math.round(plan.voiceHi)+1):48, padHigh=above?padLow+14:Math.min(Math.round(plan.voiceLo)-1,67);
   const bassTop=Math.min(Math.round(plan.voiceLo)-5,43);
   wins.forEach((w,i)=>{
-    const m=MOODS[w.mood], pcs=chordPcs(T,w.deg), dur=Math.max(.3,w.end-w.start), c=w.cents||0;
+    const m=MOODS[w.mood], pcs=chordPcs(w.tonic,w.deg), dur=Math.max(.3,w.end-w.start), c=w.cents||0;
     let lvl=m.padLvl*(w.mode==='acting'?.8:1);
     // the swell: the chord before the climax grows into it, the climax itself opens up an octave higher
     if(climax&&wins[i+1]===climax)lvl*=1.25;
-    const notes=w.spoken?voice([pcs[0],pcs[2]],padLow,padHigh,3):voice(pcs,padLow,padHigh,4);
+    const notes=voice(pcs,padLow,padHigh,pcs.length<3?3:4);
     if(climax===w)notes.push(notes[notes.length-1]+12);
     for(const n of notes)playNote(ctx,bus,G_SOUNDS[m.pad],n,w.start,dur,lvl*(climax===w?1.3:1),m.cut*(climax===w?1.4:1),c);
     // bass: the root, under the voice
-    let root=(T+DEG[w.deg][0])%12, b=bassTop;while(((b%12)+12)%12!==root)b--;
+    let root=chordRoot(w.tonic,w.deg), b=bassTop;while(((b%12)+12)%12!==root)b--;
     playNote(ctx,bus,G_SOUNDS.bass,b,w.start,dur,m.bassLvl,undefined,c);
     // keys: a low toll on each change (sombre), a soft chord (neutral), or a rising arpeggio across the window (hopeful)
     if(m.keys==='toll')playNote(ctx,bus,G_SOUNDS.piano,b+12,w.t0,1.5,.18,2200,c);
@@ -214,11 +253,18 @@ async function renderPlan(plan,state){
       for(let k=0;k<steps;k++){const t=w.t0+k*(w.end-w.t0)/steps;if(t>=state.duration-.2)break;playNote(ctx,bus,G_SOUNDS.piano,arp[k%arp.length],t,.6,.07*(1-.4*k/steps),4200,c)}
     }
   });
-  // Under dialogue the music dips while the voice is going and comes back up in the pauses
+  // Under dialogue the music dips while the voice is going and comes back up in the pauses. Under singing it backs
+  // off the way a good accompanist does when the singer holds a note no chord can agree with: one sitting between
+  // two semitones, or a half step from a chord tone. Sustained, that's what sounds out of tune; softened, it passes
+  const backOff=[];
+  for(const w of wins){if(w.mode!=='singing')continue;const pcs=chordPcs(w.tonic,w.deg);
+    for(const nt of notesOf(state.frames,w.t0,w.t1)){const x=nt.st-(w.cents||0)/100, pc=pcOf(nt.st,w.cents||0);
+      const between=Math.abs(x-Math.round(x))>.3, rub=!pcs.includes(pc)&&pcs.some(t=>{const d=((pc-t)%12+12)%12;return d===1||d===11});
+      if(between||rub)backOff.push([nt.t0,nt.t1])}}
   duck.gain.setValueAtTime(1,0);let last=1;
   for(const f of state.frames){const sec=wins.find(w=>f.t>=w.t0&&f.t<w.t1);
-    const target=sec&&sec.mode==='acting'&&f.db>state.gate?.45:1;
-    if(target!==last){duck.gain.setTargetAtTime(target,f.t,target<last?.05:.35);last=target}}
+    const target=sec&&sec.mode==='acting'&&f.db>state.gate?.45:backOff.some(([a,b])=>f.t>=a&&f.t<b)?.5:1;
+    if(target!==last){duck.gain.setTargetAtTime(target,f.t,target<last?.06:.3);last=target}}
   // a fade at the very end so it never cuts off
   master.gain.setValueAtTime(.9,Math.max(0,state.duration-1.2));master.gain.linearRampToValueAtTime(0,state.duration);
   return ctx.startRendering();
