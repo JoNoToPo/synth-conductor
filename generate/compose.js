@@ -44,11 +44,26 @@ function tuningOf(frames,t0,t1){
 }
 const pcOf=(st,cents)=>((Math.round(st-cents/100)%12)+12)%12;
 
+/* ---- Notes: the sung notes the ear hears, without the slides between them. A note is a stretch of 100 ms or more
+   holding within a third of a semitone; its pitch is its median. Slides, scoops and wobbles are left out, so they
+   no longer drag the key and chords toward notes that were only passed through ---- */
+function notesOf(frames,t0,t1){
+  const out=[];let run=[];
+  const flush=()=>{if(run.length>=5){const s=run.map(f=>f.st).sort((a,b)=>a-b);out.push({t0:run[0].t,t1:run[run.length-1].t+HOP,st:s[s.length>>1],dur:run.length*HOP})}run=[]};
+  for(const f of frames){
+    if(f.t<t0||f.t>t1)continue;
+    if(!isVoiced(f)){flush();continue}
+    if(run.length){const ref=run.map(r=>r.st).sort((a,b)=>a-b)[run.length>>1];if(Math.abs(f.st-ref)>.33)flush()}
+    run.push(f);
+  }
+  flush();return out;
+}
+
 /* ---- Key: the major scale (and its relative minor) that best fits every sung note, weighted by length ---- */
 function findKey(frames,sections){
   const h=new Array(12).fill(0);
   for(const s of sections){if((s.mode||s.auto)==='ignore')continue;
-    for(const f of frames)if(f.t>=s.t0&&f.t<=s.t1&&isVoiced(f))h[pcOf(f.st,s.cents||0)]++}
+    for(const nt of notesOf(frames,s.t0,s.t1))h[pcOf(nt.st,s.cents||0)]+=nt.dur}
   const total=h.reduce((a,b)=>a+b,0);
   if(!total)return {tonic:0,conf:0};
   let best=0,bestR=-2;
@@ -60,7 +75,7 @@ const chordPcs=(tonic,deg)=>{const [r,q]=DEG[deg];const root=(tonic+r)%12;return
 const chordName=(tonic,deg)=>{const [r,q]=DEG[deg];return spell(tonic,tonic+r)+(q==='min'?'m':'')};
 
 /* ---- Chord windows: each phrase split into 1.5 to 3 s pieces, cut where a new sung note starts ---- */
-function windowsFor(sec,frames){
+function windowsFor(sec,frames,state){
   const mode=sec.mode||sec.auto, L=sec.t1-sec.t0;
   const per=mode==='acting'?4.5:1.7;           // under dialogue, change chords rarely
   const n=Math.max(1,Math.round(L/per));
@@ -71,7 +86,20 @@ function windowsFor(sec,frames){
     cuts.push(near??ideal)}
   cuts.push(sec.t1);
   const out=[];for(let k=0;k<n;k++){const w={t0:cuts[k],t1:cuts[k+1],sec,mood:sec.mood||'neutral',mode,pcs:new Array(12).fill(0),top:-99};
-    for(const f of frames)if(f.t>=w.t0&&f.t<w.t1&&isVoiced(f)){w.pcs[pcOf(f.st,sec.cents||0)]++;w.top=Math.max(w.top,f.st+(f.db-sec.loud)/12)}
+    for(const nt of notesOf(frames,w.t0,w.t1))w.pcs[pcOf(nt.st,sec.cents||0)]+=nt.dur*(nt.dur>.3?2:1);
+    for(const f of frames)if(f.t>=w.t0&&f.t<w.t1&&isVoiced(f))w.top=Math.max(w.top,f.st+(f.db-sec.loud)/12)
+    // Tuning drifts inside a phrase too, so each chord follows the held notes under it when there are enough
+    const nts=notesOf(frames,w.t0,w.t1), held=nts.reduce((a,x)=>a+x.dur,0);
+    w.cents=sec.cents||0;
+    if(held>=.2&&state.tuneToVoice!==false){let x=0,y=0;for(const nt of nts){const g=2*Math.PI*nt.st;x+=Math.cos(g)*nt.dur;y+=Math.sin(g)*nt.dur}
+      // kept within half a semitone of the phrase's tuning, so a note sitting right between two keys doesn't flip
+      // the whole chord a semitone (+48 and -52 cents are the same place, read from opposite sides)
+      const raw=Math.round(Math.atan2(y,x)/(2*Math.PI)*100), base=sec.cents||0;
+      w.cents=base+((raw-base+150)%100+100)%100-50;
+      for(let i=0;i<12;i++)w.pcs[i]=0;for(const nt of nts)w.pcs[pcOf(nt.st,w.cents)]+=nt.dur*(nt.dur>.3?2:1)}
+    // Half-spoken lines (little held pitch among lots of voice) get open fifths: no third to clash with a spoken pitch
+    const voicedT=frames.filter(f=>f.t>=w.t0&&f.t<w.t1&&isVoiced(f)).length*HOP;
+    w.spoken=w.mode==='acting'||held<Math.max(.15,.3*voicedT);
     out.push(w)}
   return out;
 }
@@ -81,7 +109,7 @@ function chooseChords(wins,tonic){
   const degs=Object.keys(DEG);
   const score=(w,d)=>{const m=MOODS[w.mood];
     const pcs=chordPcs(tonic,d), tot=w.pcs.reduce((a,b)=>a+b,0);
-    const fit=w.mode==='singing'&&tot?pcs.reduce((a,p)=>a+w.pcs[p],0)/tot:0.5;   // speech pitch isn't a melody
+    const fit=w.mode==='singing'&&!w.spoken&&tot?pcs.reduce((a,p)=>a+w.pcs[p],0)/tot:0.5;   // speech pitch isn't a melody
     return 2.2*fit+m.pref[d]};
   const move=(a,b)=>{if(a===b)return -.7;const iv=((DEG[b][0]-DEG[a][0])%12+12)%12;return iv===5||iv===7?.3:0};
   // Viterbi
@@ -109,7 +137,7 @@ function composePlan(state){
     if(!tuneOn||!sure.length){s.cents=0;continue}
     if(!(s.tuneConf>=.25&&(s.mode||s.auto)==='singing'))s.cents=sure.slice().sort((p,q)=>Math.abs(p.t0-s.t0)-Math.abs(q.t0-s.t0))[0].cents}
   const key=findKey(frames,secs);
-  const wins=secs.flatMap(s=>windowsFor(s,frames));
+  const wins=secs.flatMap(s=>windowsFor(s,frames,state));
   const degs=chooseChords(wins,key.tonic);
   wins.forEach((w,i)=>{w.deg=degs[i];w.name=chordName(key.tonic,w.deg)});
   // Each chord sounds until the next one starts: through the pauses, so the music breathes while the performer does
@@ -155,11 +183,11 @@ async function renderPlan(plan,state){
   const padLow=above?Math.max(52,Math.round(plan.voiceHi)+1):48, padHigh=above?padLow+14:Math.min(Math.round(plan.voiceLo)-1,67);
   const bassTop=Math.min(Math.round(plan.voiceLo)-5,43);
   wins.forEach((w,i)=>{
-    const m=MOODS[w.mood], pcs=chordPcs(T,w.deg), dur=Math.max(.3,w.end-w.start), c=w.sec.cents||0;
+    const m=MOODS[w.mood], pcs=chordPcs(T,w.deg), dur=Math.max(.3,w.end-w.start), c=w.cents||0;
     let lvl=m.padLvl*(w.mode==='acting'?.8:1);
     // the swell: the chord before the climax grows into it, the climax itself opens up an octave higher
     if(climax&&wins[i+1]===climax)lvl*=1.25;
-    const notes=voice(pcs,padLow,padHigh,4);
+    const notes=w.spoken?voice([pcs[0],pcs[2]],padLow,padHigh,3):voice(pcs,padLow,padHigh,4);
     if(climax===w)notes.push(notes[notes.length-1]+12);
     for(const n of notes)playNote(ctx,bus,G_SOUNDS[m.pad],n,w.start,dur,lvl*(climax===w?1.3:1),m.cut*(climax===w?1.4:1),c);
     // bass: the root, under the voice
@@ -167,9 +195,10 @@ async function renderPlan(plan,state){
     playNote(ctx,bus,G_SOUNDS.bass,b,w.start,dur,m.bassLvl,undefined,c);
     // keys: a low toll on each change (sombre), a soft chord (neutral), or a rising arpeggio across the window (hopeful)
     if(m.keys==='toll')playNote(ctx,bus,G_SOUNDS.piano,b+12,w.t0,1.5,.18,2200,c);
+    else if(w.spoken)playNote(ctx,bus,G_SOUNDS.piano,b+12,w.t0,1.5,.12,2200,c);
     else if(m.keys==='chord')for(const n of voice(pcs,padLow+12,padLow+26,3))playNote(ctx,bus,G_SOUNDS.piano,n,w.t0,1.2,.08,undefined,c);
     else if(w.mode!=='acting'){
-      const arp=voice([...pcs,(root+2)%12],padLow+7,padLow+31,8), steps=Math.max(4,Math.round((w.end-w.t0)/.32));
+      const arp=voice(pcs,padLow+7,padLow+31,8), steps=Math.max(4,Math.round((w.end-w.t0)/.32));
       for(let k=0;k<steps;k++){const t=w.t0+k*(w.end-w.t0)/steps;if(t>=state.duration-.2)break;playNote(ctx,bus,G_SOUNDS.piano,arp[k%arp.length],t,.6,.07*(1-.4*k/steps),4200,c)}
     }
   });
