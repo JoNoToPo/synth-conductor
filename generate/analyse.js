@@ -146,10 +146,10 @@ function findSections(frames,visual,gate){
   // Performers rarely flip between singing and speaking phrase by phrase. When some of the clip is clearly sung,
   // in-between phrases (soft, gliding, half-spoken) and ones too short to judge lean the same way
   const clearlySung=out.some(s=>s.auto==='singing'&&s.sing>0.6);
-  for(const s of out)if(s.auto==='acting'&&s.voicedN>=10&&clearlySung&&s.sing>=0.12){
+  for(const s of out)if(s.auto==='acting'&&s.voicedN>=12&&clearlySung&&s.sing>=0.12){
     s.auto='singing';s.why=`between sung and spoken (${Math.round(s.sing*100)}%), so sung like the rest of the clip`}
-  for(const s of out)if(s.auto==='acting'&&s.voicedN<10){
-    const near=out.filter(o=>o!==s&&o.voicedN>=10).sort((p,q)=>Math.abs(p.t0-s.t0)-Math.abs(q.t0-s.t0))[0];
+  for(const s of out)if(s.auto==='acting'&&s.voicedN<12){
+    const near=out.filter(o=>o!==s&&o.voicedN>=12).sort((p,q)=>Math.abs(p.t0-s.t0)-Math.abs(q.t0-s.t0))[0];
     if(near){s.auto=near.auto;s.why='too short to tell, so like the phrase next to it'}}
   return out;
 }
@@ -180,13 +180,25 @@ function describe(sec,frames,visual,gate){
     start=ok?i:-1;
   }
   const heldShare=held/Math.max(1,voicedF.length);
-  const sing=Math.min(1,0.55*sustained+0.45*heldShare);
+  // Melody range: the clearest difference between singing and talking in the test clips. Talking stayed
+  // within 3 to 5 semitones; the same performer singing (soft and sombre, or full and hopeful) spanned 9 to 15.
+  // Percentiles, so a stray octave slip doesn't widen it
+  const sorted=voicedF.map(f=>f.st).sort((p,q)=>p-q), pc=q=>sorted[Math.floor((sorted.length-1)*q)];
+  const range=sorted.length>=12?pc(.95)-pc(.05):0;
+  const rangeScore=Math.max(0,Math.min(1,(range-5)/5));   // 5 semitones or less: talking; 10 or more: a melody
+  const sing=Math.min(1,0.7*rangeScore+0.3*sustained);
   const auto=move>0.6&&sing<0.3?'dancing':sing>0.45?'singing':'acting';
   const pct=v=>Math.round(v*100)+'%';
-  const why=auto==='singing'?`long sung vowels (${pct(sustained)}), held notes ${pct(heldShare)}`
+  // Energy: how much voice there is and how strongly it comes over the room noise, plus how big the face is.
+  // In the test takes this, not the face, told the sombre take (quiet, broken up) from the hopeful one (full, sustained)
+  const vfrac=voicedF.length/Math.max(1,fr.length);
+  const loud=voicedF.length?avg(...voicedF.map(f=>f.db))-gate:0;
+  const energy=Math.min(1,0.45*vfrac+0.35*Math.max(0,Math.min(1,(loud-15)/25))+0.2*intensity);
+  const st=Math.round(range);
+  const why=auto==='singing'?`melody spans ${st} semitones, long vowels ${pct(sustained)}`
     :auto==='dancing'?'more movement than voice'
-    :`speech-like: short syllables (long vowels ${pct(sustained)})`;
+    :`speech-like: pitch stays within ${st} semitones`;
   const notes=voicedF.map(f=>f.st);
-  return {t0,t1,auto,mode:null,move,mood,intensity,sing,sustained,heldShare,voicedN:voicedF.length,why,
+  return {t0,t1,auto,mode:null,move,mood,intensity,sing,sustained,heldShare,range,energy,loud,vfrac,voicedN:voicedF.length,why,
     pitchLow:notes.length?Math.min(...notes):null,pitchHigh:notes.length?Math.max(...notes):null};
 }
